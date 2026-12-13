@@ -1,7 +1,7 @@
 // Cloudflare Worker: 원스톱 매물 광고 API + 관리 화면
 import {
   JUSO_URL, BLDG_URL, CHANNELS, jusoToKey, simplifyJuso, items,
-  pickTitle, normalizeTitle, exclusiveArea, buildAd,
+  pickTitle, normalizeTitle, exclusiveArea, buildAd, normDong, normHo,
 } from './lib.js';
 
 const json = (data, status = 200) =>
@@ -37,7 +37,7 @@ async function bldg(env, op, key, extra = {}) {
   const u = new URL(`${BLDG_URL}/${op}`);
   const params = new URLSearchParams({
     sigunguCd: key.sigunguCd, bjdongCd: key.bjdongCd, platGbCd: key.platGbCd,
-    bun: key.bun, ji: key.ji, numOfRows: '1000', pageNo: '1', _type: 'json', ...extra,
+    bun: key.bun, ji: key.ji, numOfRows: '100', pageNo: '1', _type: 'json', ...extra,
   });
   // 공공데이터포털 키는 인코딩 키(%가 들어 있음)와 디코딩 키 둘 다 받아 줌
   const k = env.DATA_GO_KR_BLDG_KEY || '';
@@ -52,7 +52,7 @@ async function bldg(env, op, key, extra = {}) {
       try { j = JSON.parse(text); } catch { throw new Error(`응답 형식 오류: ${text.slice(0, 120)}`); }
       const header = j?.response?.header;
       if (!header || (header.resultCode && header.resultCode !== '00')) throw new Error(header?.resultMsg || '응답 헤더 없음');
-      return { raw: text, list: items(j) };
+      return { raw: text, list: items(j), totalCount: Number(j?.response?.body?.totalCount || 0) };
     } catch (e) {
       lastErr = e;
       await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
@@ -62,14 +62,35 @@ async function bldg(env, op, key, extra = {}) {
   throw new Error(`건축물대장 서버 오류(${op}): ${lastErr.message}. 잠시 뒤 다시 조회해 주세요`);
 }
 
+// 호 목록 전체(getBrExposInfo, 호당 1줄)를 쪽 단위로 모두 받아 후보 표시에만 씀. 동·호 조건은 API가 무시하므로 받은 뒤 거름.
+async function allUnits(env, key) {
+  const first = await bldg(env, 'getBrExposInfo', key, { pageNo: '1' });
+  let list = first.list;
+  const pages = Math.min(20, Math.ceil(first.totalCount / 100));
+  for (let start = 2; start <= pages; start += 5) {
+    const batch = [];
+    for (let pg = start; pg < start + 5 && pg <= pages; pg++) batch.push(bldg(env, 'getBrExposInfo', key, { pageNo: String(pg) }));
+    for (const r of await Promise.all(batch)) list = list.concat(r.list);
+  }
+  return { list, complete: first.totalCount <= list.length };
+}
+
 async function lookupBuilding(env, juso, dongNm, hoNm) {
   const key = jusoToKey(juso);
   const title = await bldg(env, 'getBrTitleInfo', key);
   const warnings = [];
   const raws = [{ source: 'getBrTitleInfo', payload: title.raw }];
   const mains = title.list.filter((t) => t.mainAtchGbCdNm !== '부속건축물');
-  if (mains.length > 1 && !dongNm) warnings.push(`이 지번에 건물이 ${mains.length}동 있어요. 동을 넣고 다시 조회해 주세요`);
-  const info = normalizeTitle(pickTitle(title.list, dongNm));
+  const dongList = [...new Set(mains.map((t) => String(t.dongNm || '').trim()).filter(Boolean))];
+  let titleRow = null;
+  if (mains.length > 1 && dongNm) {
+    titleRow = mains.find((t) => normDong(t.dongNm) === normDong(dongNm));
+    if (!titleRow) throw new Error(`${dongNm}동은 대장에 없어요. 등록된 동: ${dongList.join(', ')}`);
+  } else {
+    if (mains.length > 1) warnings.push(`이 지번에 건물이 ${mains.length}동 있어요. 동을 넣고 다시 조회해 주세요 (${dongList.slice(0, 15).join(', ')})`);
+    titleRow = pickTitle(title.list);
+  }
+  const info = normalizeTitle(titleRow);
   // 단지형(여러 동)은 총괄표제부의 주차대수 사용
   if (mains.length > 1) {
     try {
@@ -86,23 +107,34 @@ async function lookupBuilding(env, juso, dongNm, hoNm) {
   }
   let unit = null;
   if (hoNm) {
-    const extra = { hoNm: String(hoNm).replace(/호$/, '') };
-    if (dongNm) extra.dongNm = String(dongNm).replace(/동$/, '');
-    let expos = await bldg(env, 'getBrExposPubuseAreaInfo', key, extra);
-    // 대장 표기가 '804호', '701동'처럼 접미사가 붙은 경우가 있어 한 번 더 시도
-    if (!expos.list.length) {
-      const extra2 = { hoNm: `${extra.hoNm}호` };
-      if (extra.dongNm) extra2.dongNm = `${extra.dongNm}동`;
-      expos = await bldg(env, 'getBrExposPubuseAreaInfo', key, extra2);
+    // API는 대장 표기와 똑같아야 찾음: 동은 표제부의 원문(예: '701동'), 주 건물이 1동이면 동을 보내지 않음
+    const base = {};
+    if (mains.length > 1 && titleRow && titleRow.dongNm) base.dongNm = titleRow.dongNm;
+    const ho = normHo(hoNm);
+    let expos = { list: [] };
+    for (const h of [ho, `${ho}호`]) {
+      expos = await bldg(env, 'getBrExposPubuseAreaInfo', key, { ...base, hoNm: h });
+      if (expos.list.length) break;
     }
-    // 그래도 없으면 필터 없이 받아서 후보 이름을 보여 줌
-    if (!expos.list.length) expos = await bldg(env, 'getBrExposPubuseAreaInfo', key);
-    raws.push({ source: 'getBrExposPubuseAreaInfo', payload: expos.raw });
-    unit = exclusiveArea(expos.list, hoNm, dongNm);
+    if (expos.list.length) {
+      raws.push({ source: 'getBrExposPubuseAreaInfo', payload: expos.raw });
+      unit = exclusiveArea(expos.list, hoNm, base.dongNm ? dongNm : '');
+    } else {
+      // 없으면 호 목록 전체에서 비슷한 이름을 찾아 후보로 보여 줌 (면적 계산에는 안 씀)
+      try {
+        const all = await allUnits(env, key);
+        const pool = base.dongNm ? all.list.filter((r) => normDong(r.dongNm) === normDong(base.dongNm)) : all.list;
+        const candidates = [...new Set(pool.map((r) => String(r.hoNm || '').trim()).filter((h) => h && normHo(h).endsWith(ho)))].slice(0, 10);
+        unit = { error: all.complete ? `${hoNm}호가 대장에 없어요` : `${hoNm}호를 찾지 못했어요 (호 목록이 너무 길어 일부만 확인)`, candidates };
+      } catch (e) {
+        unit = { error: `${hoNm}호를 찾지 못했어요`, candidates: [] };
+        warnings.push(e.message);
+      }
+    }
   }
   const building = { ...info };
   if (unit && !unit.error) Object.assign(building, unit);
-  return { key, building, unit, warnings, raws, titleCount: title.list.length };
+  return { key, building, unit, warnings, raws, titleCount: title.list.length, asked: { dong: dongNm || '', ho: hoNm || '' } };
 }
 
 const PROPERTY_FIELDS = [

@@ -48,4 +48,9 @@ for (const ch of ['naver', 'daangn', 'blog', 'instagram']) {
 const bad = buildAd('naver', { ...p, direction: '', maintenance_fee: null }, { ...office, tel: '' });
 assert.deepEqual(bad.missing, ['중개사무소 연락처', '방향', '관리비']);
 assert.ok(buildAd('naver', { ...p, excl_area: null }, office).missing.includes('면적'), '연면적을 매물 면적으로 쓰지 않음');
+assert.equal(pickTitle([{ dongNm: '701동', totArea: '1' }, { dongNm: '702동', totArea: '2' }], '799'), null, '없는 동은 대신하지 않음');
+assert.equal(pickTitle([{ dongNm: '701동', totArea: '1' }, { dongNm: '702동', totArea: '2' }], '701').dongNm, '701동');
+assert.equal(normalizeTitle({ dongNm: ' ' }).dong_nm, '');
+const sale = buildAd('blog', { ...p, deal_type: '매매', price: 100000 }, office).body.split('\n')[0];
+assert.ok(!sale.includes('매매 매매'), sale);
 console.log('\n모든 테스트 통과');

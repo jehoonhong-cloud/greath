@@ -60,8 +60,8 @@ export function pickTitle(list, dongNm) {
   const main = list.filter((t) => t.mainAtchGbCdNm !== '부속건축물');
   const pool = main.length ? main : list;
   if (dongNm) {
-    const d = pool.find((t) => (t.dongNm || '').replace(/동$/, '') === String(dongNm).replace(/동$/, ''));
-    if (d) return d;
+    const nd = (v) => String(v || '').replace(/\s/g, '').replace(/동$/, '');
+    return pool.find((t) => nd(t.dongNm) === nd(dongNm)) || null; // 없는 동이면 다른 동으로 대신하지 않음
   }
   return pool.slice().sort((a, b) => num(b.totArea) - num(a.totArea))[0];
 }
@@ -73,7 +73,7 @@ export function normalizeTitle(t) {
     .reduce((a, b) => a + b, 0);
   return {
     bld_nm: t.bldNm || '',
-    dong_nm: t.dongNm || '',
+    dong_nm: String(t.dongNm || '').trim(),
     main_purps: t.mainPurpsCdNm || '',
     etc_purps: t.etcPurps || '',
     structure: t.strctCdNm || '',
@@ -92,8 +92,8 @@ export function normalizeTitle(t) {
 }
 
 // 전유공용면적(getBrExposPubuseAreaInfo) → 해당 호 전용면적·공용면적
-const normHo = (v) => String(v || '').replace(/\s/g, '').replace(/호$/, '');
-const normDong = (v) => String(v || '').replace(/\s/g, '').replace(/동$/, '');
+export const normHo = (v) => String(v || '').replace(/\s/g, '').replace(/호$/, '');
+export const normDong = (v) => String(v || '').replace(/\s/g, '').replace(/동$/, '');
 
 export function exclusiveArea(list, hoNm, dongNm) {
   const ho = normHo(hoNm);
@@ -217,7 +217,9 @@ function officeLines(f) {
 export function buildAd(channel, p, office) {
   const f = adFacts(p, office);
   const check = checkRequired(f);
-  const title = `${p.bld_nm || f.p.kind} ${f.p.deal_type} ${f.p.price}`.trim();
+  // priceText가 '매매'/'전세'를 이미 붙이므로 월세·단기만 거래형태를 따로 붙임
+  const dealPrefix = p.deal_type === '월세' || p.deal_type === '단기' ? `${p.deal_type} ` : '';
+  const title = `${p.bld_nm || f.p.kind} ${dealPrefix}${f.p.price}`.trim();
   let body;
   switch (channel) {
     case 'blog':

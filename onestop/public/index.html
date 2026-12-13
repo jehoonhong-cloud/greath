@@ -146,12 +146,13 @@ async function lookup() {
 }
 async function save() {
   if (!bld) return alert('물건지 정보를 먼저 조회해 주세요');
+  if (bld.asked.dong !== $('dong').value || bld.asked.ho !== $('ho').value) return alert('동·호가 바뀌었어요. 다시 조회해 주세요');
   const b = bld.building, v = (id) => $(id).value;
   const n = (id) => v(id) === '' ? undefined : Number(v(id));
   const body = {
     customer: { name: v('c_name'), phone: v('c_phone'), consent: $('consent').checked },
     property: {
-      road_addr: juso.roadAddr, jibun_addr: juso.jibunAddr, pnu: bld.key.pnu, dong_nm: v('dong') || b.dong_nm, ho_nm: v('ho'),
+      road_addr: juso.roadAddr, jibun_addr: juso.jibunAddr, pnu: bld.key.pnu, dong_nm: b.dong_nm || v('dong'), ho_nm: v('ho'),
       bld_nm: b.bld_nm, main_purps: b.main_purps, unit_purps: b.unit_purps, structure: b.structure, tot_area: b.tot_area, excl_area: n('excl_area'),
       grnd_flr_cnt: b.grnd_flr_cnt, ugrnd_flr_cnt: b.ugrnd_flr_cnt, use_apr_day: b.use_apr_day, parking_cnt: n('parking_cnt'), parking_note: n('parking_cnt') === b.parking_cnt ? b.parking_note : '',
       elevator_cnt: b.elevator_cnt, hhld_cnt: b.hhld_cnt, deal_type: v('deal_type'), price: n('price'), monthly_rent: n('monthly_rent'),
@@ -161,12 +162,13 @@ async function save() {
     raws: bld.raws,
   };
   try {
-    if (propertyId && savedPnu === body.property.pnu + body.property.ho_nm) {
+    const sig = [body.property.pnu, body.property.dong_nm, body.property.ho_nm, String(body.customer.phone).replace(/\D/g, '')].join('|');
+    if (propertyId && savedPnu === sig) {
       await api(`/api/properties/${propertyId}`, { method: 'PATCH', body: JSON.stringify(body.property) });
       $('saved').textContent = `고쳐서 저장했어요 (매물 #${propertyId})`;
     } else {
       const r = await api('/api/inquiries', { method: 'POST', body: JSON.stringify(body) });
-      propertyId = r.property_id; savedPnu = body.property.pnu + body.property.ho_nm;
+      propertyId = r.property_id; savedPnu = sig;
       $('saved').textContent = `저장했어요 (매물 #${propertyId})`;
     }
     show('s4'); refresh();
