@@ -85,7 +85,7 @@ async function lookupBuilding(env, juso, dongNm, hoNm) {
   let titleRow = null;
   if (mains.length > 1 && dongNm) {
     titleRow = mains.find((t) => normDong(t.dongNm) === normDong(dongNm));
-    if (!titleRow) throw new Error(`${dongNm}동은 대장에 없어요. 등록된 동: ${dongList.join(', ')}`);
+    if (!titleRow) throw new Error(`${normDong(dongNm)}동은 대장에 없어요. 등록된 동: ${dongList.join(', ')}`);
   } else {
     if (mains.length > 1) warnings.push(`이 지번에 건물이 ${mains.length}동 있어요. 동을 넣고 다시 조회해 주세요 (${dongList.slice(0, 15).join(', ')})`);
     titleRow = pickTitle(title.list);
@@ -109,7 +109,7 @@ async function lookupBuilding(env, juso, dongNm, hoNm) {
   if (hoNm) {
     // API는 대장 표기와 똑같아야 찾음: 동은 표제부의 원문(예: '701동'), 주 건물이 1동이면 동을 보내지 않음
     const base = {};
-    if (mains.length > 1 && titleRow && titleRow.dongNm) base.dongNm = titleRow.dongNm;
+    if (mains.length > 1 && dongNm && titleRow && titleRow.dongNm) base.dongNm = titleRow.dongNm;
     const ho = normHo(hoNm);
     let expos = { list: [] };
     for (const h of [ho, `${ho}호`]) {
@@ -124,7 +124,7 @@ async function lookupBuilding(env, juso, dongNm, hoNm) {
       try {
         const all = await allUnits(env, key);
         const pool = base.dongNm ? all.list.filter((r) => normDong(r.dongNm) === normDong(base.dongNm)) : all.list;
-        const candidates = [...new Set(pool.map((r) => String(r.hoNm || '').trim()).filter((h) => h && normHo(h).endsWith(ho)))].slice(0, 10);
+        const candidates = [...new Set(pool.map((r) => String(r.hoNm || '').trim()).filter((h) => h && (/^\d+$/.test(ho) ? (normHo(h).match(/\d+$/) || [])[0] === ho : normHo(h).endsWith(ho))))].slice(0, 10);
         unit = { error: all.complete ? `${hoNm}호가 대장에 없어요` : `${hoNm}호를 찾지 못했어요 (호 목록이 너무 길어 일부만 확인)`, candidates };
       } catch (e) {
         unit = { error: `${hoNm}호를 찾지 못했어요`, candidates: [] };
@@ -134,7 +134,7 @@ async function lookupBuilding(env, juso, dongNm, hoNm) {
   }
   const building = { ...info };
   if (unit && !unit.error) Object.assign(building, unit);
-  return { key, building, unit, warnings, raws, titleCount: title.list.length, asked: { dong: dongNm || '', ho: hoNm || '' } };
+  return { key, building, unit, warnings, raws, titleCount: title.list.length, asked: { dong: dongNm || '', ho: hoNm || '' }, needDong: mains.length > 1 && !dongNm };
 }
 
 const PROPERTY_FIELDS = [

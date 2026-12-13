@@ -119,7 +119,7 @@ async function lookup() {
   show('s2');
   $('picked').textContent = juso.roadAddr;
   $('facts').innerHTML = '조회 중…'; $('bldWarn').textContent = '';
-  bld = null; $('excl_area').value = ''; $('parking_cnt').value = '';
+  bld = null; $('excl_area').value = ''; $('parking_cnt').value = ''; $('floor').value = '';
   try {
     bld = await api('/api/building', { method: 'POST', body: JSON.stringify({ juso, dong_nm: $('dong').value, ho_nm: $('ho').value }) });
     const b = bld.building;
@@ -146,6 +146,7 @@ async function lookup() {
 }
 async function save() {
   if (!bld) return alert('물건지 정보를 먼저 조회해 주세요');
+  if (bld.needDong) return alert('이 지번에는 건물이 여러 동 있어요. 동을 넣고 다시 조회해 주세요');
   if (bld.asked.dong !== $('dong').value || bld.asked.ho !== $('ho').value) return alert('동·호가 바뀌었어요. 다시 조회해 주세요');
   const b = bld.building, v = (id) => $(id).value;
   const n = (id) => v(id) === '' ? undefined : Number(v(id));
