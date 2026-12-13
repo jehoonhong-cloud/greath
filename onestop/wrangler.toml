@@ -10,7 +10,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "greath-onestop"
-database_id = "local-only"   # 배포할 때 `wrangler d1 create greath-onestop` 결과로 교체
+database_id = "95ff39d6-efb9-44fb-ab01-35316d76799e"
 
 [vars]
 OFFICE_NAME = "길벗공인중개사사무소"
