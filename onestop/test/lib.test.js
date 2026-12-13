@@ -37,7 +37,7 @@ assert.equal(normalizeTitle({ indrAutoUtcnt: '0' }).parking_cnt, null);
 assert.equal(priceText({ deal_type: '매매', price: 35000 }), '매매 3억 5,000만원');
 assert.equal(priceText({ deal_type: '월세', price: 1000, monthly_rent: 80 }), '보증금 1,000만원 / 월 80만원');
 
-const office = { name: '길벗공인중개사사무소', reg_no: '제11500-2017-00077호', ceo: '이세현', addr: '서울 강서구 마곡중앙로 59-17, 408호', tel: '02-000-0000' };
+const office = { name: '길벗공인중개사사무소', reg_no: '제11500-2017-00077호', ceo: '이세현', addr: '서울 강서구 마곡중앙로 59-17, 408호', tel: '02-6225-3719' };
 const p = { road_addr: juso.roadAddr, ...b, excl_area: 45.12, deal_type: '월세', price: 1000, monthly_rent: 80, maintenance_fee: 15, floor: '4층', direction: '남향(창 기준)', rooms: 1, baths: 1, move_in: '즉시', ad_desc: '마곡나루역 도보 5분', memo: '내부메모-광고금지', parking_note: '건물 전체' };
 for (const ch of ['naver', 'daangn', 'blog', 'instagram']) {
   const ad = buildAd(ch, p, office);
