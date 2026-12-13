@@ -32,9 +32,9 @@ export function normalizeSeoulRow(r) {
   };
 }
 
-// 지도에 보일 사무소인지: 영업중만
+// 지도에 보일 사무소인지: 영업중 + 이번 수집에서 빠져 '확인 중'인 곳 (휴·폐업이 확인된 곳만 숨김)
 export function isVisible(office) {
-  return office.status === '영업중';
+  return office.status === '영업중' || office.status === '확인 중';
 }
 
 // 도로명주소 좌표제공 API 파라미터
@@ -131,17 +131,24 @@ export function checkAdText(text) {
   return BANNED_AD_WORDS.filter((w) => String(text || '').includes(w));
 }
 
-// 거래 확인된 후기만 모아서 분야 태그와 항목별 점수 계산
-export function reviewSummary(reviews) {
-  const ok = reviews.filter((r) => r.status === '게시');
+// 최근 12개월 안에 계약한 거래인지 (YYYY-MM)
+export function withinMonths(contractMonth, today, months = 12) {
+  const [y, m] = String(contractMonth || '').split('-').map(Number);
+  if (!y || !m) return false;
+  const diff = (Number(today.slice(0, 4)) - y) * 12 + (Number(today.slice(5, 7)) - m);
+  return diff >= 0 && diff <= months;
+}
+
+// 영수증으로 확인된 최근 12개월 후기만 모아서 분야 태그와 항목별 점수 계산
+// 건물명은 작성자를 알아볼 수 있어 공개 집계에 쓰지 않음
+export function reviewSummary(reviews, today) {
+  const ok = reviews.filter((r) => r.status === '게시' && (!today || withinMonths(r.contract_month, today)));
   const byField = {};
-  const byBuilding = {};
   const score = { accuracy: 0, manner: 0, local: 0 };
   for (const r of ok) {
     const deal = r.deal_type === '매매' ? '매매' : '전월세';
     const label = `${r.property_type} ${deal}`;
     byField[label] = (byField[label] || 0) + 1;
-    if (r.building_name) byBuilding[r.building_name] = (byBuilding[r.building_name] || 0) + 1;
     score.accuracy += r.score_accuracy;
     score.manner += r.score_manner;
     score.local += r.score_local;
@@ -151,9 +158,7 @@ export function reviewSummary(reviews) {
   return {
     count: n,
     fields: Object.entries(byField).sort((a, b) => b[1] - a[1]).map(([label, count]) => ({ label, count })),
-    buildings: Object.entries(byBuilding).filter(([, c]) => c >= 3).map(([name, count]) => ({ name, count })),
     scores: { accuracy: avg(score.accuracy), manner: avg(score.manner), local: avg(score.local) },
-    paid_suspect: reviews.some((r) => r.status === '대가 의심'),
   };
 }
 
@@ -164,4 +169,11 @@ export function arrangeList(offices, center, today) {
   const ads = withDist.filter((o) => adActive(o.ad, today)).sort(byDist).slice(0, MAX_AD_SLOTS);
   const list = [...withDist].sort(byDist);
   return { ads, list };
+}
+
+// 영수증 재사용을 막는 중복검사 값 (사무소 등록번호 + 결제일 + 승인번호). 영수증 원본은 저장하지 않음
+export async function receiptHash(regNo, payDate, approvalNo) {
+  const raw = [regNo, payDate, approvalNo].map((v) => String(v || '').replace(/\s|-/g, '')).join('|');
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }

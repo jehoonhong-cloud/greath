@@ -1,7 +1,7 @@
 // 중개사 지도 API: 공개(손님용) + 관리(토큰 필요) + 매일 갱신
 import {
   SEOUL_URL, JUSO_COORD_URL, normalizeSeoulRow, coordParams, utmkToWgs84, isVisible,
-  adActive, cleanSelfTags, checkAdText, reviewSummary, arrangeList, PROPERTY_TYPES, DEAL_TYPES,
+  adActive, cleanSelfTags, checkAdText, reviewSummary, arrangeList, receiptHash, withinMonths, PROPERTY_TYPES, DEAL_TYPES,
 } from './maplib.js';
 
 const json = (data, status = 200) =>
@@ -11,17 +11,18 @@ export const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().sl
 const DEFAULT_SGG = '11500'; // 서울 강서구
 const DEFAULT_CENTER = { lat: 37.5601, lon: 126.8255 }; // 마곡중앙로 일대
 
-export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비를 낸 사무소예요. 광고는 후기 점수나 가까운 순 목록 순서에 영향을 주지 않아요. '
-  + '"관계사"는 그레이트에이치 대표가 운영하는 사무소예요. 사무소 정보는 서울시 부동산 중개업소 공공데이터로 매일 갱신해요.';
+export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비를 냈거나 무료 체험 중인 사무소예요. 광고는 후기 점수나 가까운 순 목록 순서에 영향을 주지 않아요. '
+  + '길벗공인중개사사무소는 그레이트에이치 대표가 소유한 중개사무소이고, 광고 자리 규칙은 다른 사무소와 똑같이 적용해요. '
+  + '사무소 정보는 서울시 부동산 중개업소 공공데이터로 매일 갱신해요. 틀린 정보는 각 사무소 카드의 수정 요청으로 알려 주세요.';
 
 async function loadOffices(env, sgg) {
   const today = todayKst();
   const [offices, profiles, ads, reviews] = await Promise.all([
-    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, dong, status, lat, lon FROM offices WHERE sgg_cd = ? AND status = '영업중'`).bind(sgg).all(),
+    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, dong, status, lat, lon, synced_at FROM offices WHERE sgg_cd = ? AND status IN ('영업중', '확인 중')`).bind(sgg).all(),
     env.DB.prepare('SELECT * FROM office_profiles').all(),
     env.DB.prepare('SELECT * FROM ad_contracts WHERE start_date <= ? AND end_date >= ?').bind(today, today).all(),
-    env.DB.prepare(`SELECT office_id, property_type, deal_type, building_name, score_accuracy, score_manner, score_local, status
-                      FROM reviews WHERE status IN ('게시', '대가 의심')`).all(),
+    env.DB.prepare(`SELECT office_id, property_type, deal_type, contract_month, score_accuracy, score_manner, score_local, status
+                      FROM reviews WHERE status = '게시'`).all(),
   ]);
   const prof = new Map(profiles.results.map((p) => [p.office_id, p]));
   const ad = new Map(ads.results.map((a) => [a.office_id, a]));
@@ -33,12 +34,13 @@ async function loadOffices(env, sgg) {
     const isAd = adActive(a, today);
     return {
       ...o,
+      tel: p.tel_override || o.tel,
       self_tags: p.self_tags ? JSON.parse(p.self_tags) : [],
       affiliate: !!p.affiliate,
       ad: isAd ? { start_date: a.start_date, end_date: a.end_date } : null,
       // 사진·소개글·영업시간은 광고 사무소만
       profile: isAd ? { intro: p.intro || '', hours: p.hours || '', photo_url: p.photo_url || '' } : null,
-      reviews: reviewSummary(rv.get(o.id) || []),
+      reviews: reviewSummary(rv.get(o.id) || [], today),
     };
   });
 }
@@ -56,10 +58,13 @@ export async function handleMapPublic(req, env, url) {
   const m = p.match(/^\/api\/map\/offices\/(\d+)\/reviews$/);
   if (m && req.method === 'GET') {
     const r = await env.DB.prepare(
-      `SELECT id, author_area, property_type, deal_type, building_name, contract_month, score_accuracy, score_manner, score_local,
-              body, owner_reply, status FROM reviews WHERE office_id = ? AND status IN ('게시', '임시 가림', '대가 의심') ORDER BY id DESC LIMIT 50`,
+      `SELECT id, author_area, property_type, deal_type, contract_month, score_accuracy, score_manner, score_local,
+              body, owner_reply, status FROM reviews WHERE office_id = ? AND status IN ('게시', '임시 가림') ORDER BY id DESC LIMIT 50`,
     ).bind(Number(m[1])).all();
-    return json(r.results.map((x) => (x.status === '임시 가림' ? { id: x.id, status: x.status, body: '신고가 접수돼 검토 중인 후기예요 (최대 30일)' } : x)));
+    // 건물명·계약월은 작성자를 알아볼 수 있어 공개하지 않음. 최근 12개월 후기만
+    const today = todayKst();
+    return json(r.results.filter((x) => withinMonths(x.contract_month, today)).map(({ contract_month, ...x }) => (
+      x.status === '임시 가림' ? { id: x.id, status: x.status, body: '권리침해 신고가 접수돼 잠시 가려 둔 후기예요' } : x)));
   }
   const rp = p.match(/^\/api\/map\/reviews\/(\d+)\/report$/);
   if (rp && req.method === 'POST') {
@@ -111,11 +116,11 @@ export async function syncOffices(env, sgg = DEFAULT_SGG) {
       o.adm_cd, o.rn_mgt_sn, o.udrt_yn, o.bld_mnnm, o.bld_slno,
     )));
   }
-  // 이번 목록에 없는 사무소는 '목록 없음'으로 (지도에서 빠짐)
+  // 이번 목록에서 빠진 사무소는 바로 숨기지 않고 '확인 중'으로 (수집 누락일 수 있음)
   const ids = new Set(mine.map((o) => o.sys_reg_no));
   const old = await env.DB.prepare(`SELECT sys_reg_no FROM offices WHERE sgg_cd = ? AND status = '영업중'`).bind(sgg).all();
   for (const o of old.results) {
-    if (!ids.has(o.sys_reg_no)) await env.DB.prepare(`UPDATE offices SET status = '목록 없음' WHERE sys_reg_no = ?`).bind(o.sys_reg_no).run();
+    if (!ids.has(o.sys_reg_no)) await env.DB.prepare(`UPDATE offices SET status = '확인 중' WHERE sys_reg_no = ?`).bind(o.sys_reg_no).run();
   }
   return { total_seoul: total, saved: mine.length, open: mine.filter(isVisible).length };
 }
@@ -163,10 +168,10 @@ export async function handleMapAdmin(req, env, url) {
       const bad = checkAdText(b.intro);
       if (bad.length) return json({ error: `소개글에 쓸 수 없는 말이 있어요: ${bad.join(', ')}` }, 400);
       await env.DB.prepare(
-        `INSERT INTO office_profiles (office_id, self_tags, intro, hours, photo_url, affiliate) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO office_profiles (office_id, self_tags, intro, hours, photo_url, tel_override, affiliate) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(office_id) DO UPDATE SET self_tags = excluded.self_tags, intro = excluded.intro, hours = excluded.hours,
-           photo_url = excluded.photo_url, affiliate = excluded.affiliate, updated_at = datetime('now')`,
-      ).bind(id, JSON.stringify(cleanSelfTags(b.self_tags)), b.intro || '', b.hours || '', b.photo_url || '', b.affiliate ? 1 : 0).run();
+           photo_url = excluded.photo_url, tel_override = excluded.tel_override, affiliate = excluded.affiliate, updated_at = datetime('now')`,
+      ).bind(id, JSON.stringify(cleanSelfTags(b.self_tags)), b.intro || '', b.hours || '', b.photo_url || '', b.tel_override || null, b.affiliate ? 1 : 0).run();
       return json({ ok: true });
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(b.start_date || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.end_date || '')) return json({ error: '시작일·종료일을 YYYY-MM-DD로 넣어 주세요' }, 400);
@@ -174,26 +179,29 @@ export async function handleMapAdmin(req, env, url) {
       .bind(id, b.plan || '', b.start_date, b.end_date).run();
     return json({ ok: true });
   }
-  // 거래 확인을 마친 후기 등록 (계약서 사진은 저장하지 않음)
+  // 중개보수 영수증을 확인한 후기 등록 (영수증 원본은 저장하지 않고 중복검사 값만)
   if (p === '/api/map/reviews' && req.method === 'POST') {
     const b = await req.json();
     if (!PROPERTY_TYPES.includes(b.property_type) || !DEAL_TYPES.includes(b.deal_type)) return json({ error: '매물 종류와 거래 종류를 골라 주세요' }, 400);
-    if (!b.verified) return json({ error: '거래 확인을 마친 후기만 올릴 수 있어요' }, 400);
-    const cm = String(b.contract_month || '');
-    const monthsAgo = (() => { const [y, mo] = cm.split('-').map(Number); const t = todayKst(); return (Number(t.slice(0, 4)) - y) * 12 + (Number(t.slice(5, 7)) - mo); })();
-    if (!/^\d{4}-\d{2}$/.test(cm) || monthsAgo < 0 || monthsAgo > 12) return json({ error: '계약 후 1년 안의 거래만 후기를 받아요' }, 400);
+    const office = await env.DB.prepare('SELECT reg_no FROM offices WHERE id = ?').bind(Number(b.office_id)).first();
+    if (!office) return json({ error: '사무소를 찾을 수 없어요' }, 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.receipt_pay_date || '') || !b.receipt_approval_no) return json({ error: '영수증 결제일(YYYY-MM-DD)과 승인번호를 넣어 주세요' }, 400);
+    const cm = b.receipt_pay_date.slice(0, 7);
+    if (!withinMonths(cm, todayKst())) return json({ error: '최근 12개월 안의 거래만 후기를 받아요' }, 400);
+    const hash = await receiptHash(office.reg_no, b.receipt_pay_date, b.receipt_approval_no);
+    if (await env.DB.prepare('SELECT id FROM reviews WHERE receipt_hash = ?').bind(hash).first()) return json({ error: '이미 후기가 등록된 영수증이에요' }, 400);
     const sc = ['score_accuracy', 'score_manner', 'score_local'].map((k) => Number(b[k]));
     if (sc.some((v) => !(v >= 1 && v <= 5))) return json({ error: '점수는 1~5로 넣어 주세요' }, 400);
     const r = await env.DB.prepare(
-      `INSERT INTO reviews (office_id, author_area, property_type, deal_type, building_name, contract_month,
-         score_accuracy, score_manner, score_local, body, verified_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), '게시')`,
-    ).bind(Number(b.office_id), b.author_area || '손님', b.property_type, b.deal_type, b.building_name || null, cm, ...sc, String(b.body || '').slice(0, 1000)).run();
+      `INSERT INTO reviews (office_id, author_area, property_type, deal_type, building_name, contract_month, receipt_hash,
+         score_accuracy, score_manner, score_local, body, verified_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), '게시')`,
+    ).bind(Number(b.office_id), b.author_area || '손님', b.property_type, b.deal_type, b.building_name || null, cm, hash, ...sc, String(b.body || '').slice(0, 1000)).run();
     return json({ id: r.meta.last_row_id });
   }
   const rv = p.match(/^\/api\/map\/reviews\/(\d+)$/);
   if (rv && req.method === 'PATCH') {
     const b = await req.json();
-    if (b.status && !['게시', '임시 가림', '대가 의심', '반려'].includes(b.status)) return json({ error: '상태 값이 올바르지 않아요' }, 400);
+    if (b.status && !['게시', '임시 가림', '제외', '반려'].includes(b.status)) return json({ error: '상태 값이 올바르지 않아요' }, 400);
     // 임시 가림은 최대 30일
     const hidden = b.status === '임시 가림' ? new Date(Date.now() + 9 * 3600e3 + 30 * 86400e3).toISOString().slice(0, 10) : null;
     await env.DB.prepare('UPDATE reviews SET status = COALESCE(?, status), hidden_until = ?, owner_reply = COALESCE(owner_reply, ?) WHERE id = ?')

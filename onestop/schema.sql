@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS office_profiles (
   intro       TEXT,
   hours       TEXT,
   photo_url   TEXT,
-  affiliate   INTEGER NOT NULL DEFAULT 0, -- 1 = 그레이트에이치 관계사 (길벗부동산)
+  tel_override TEXT,                  -- 사무소 본인이 정정한 번호 (매일 갱신이 덮어쓰지 않음)
+  affiliate   INTEGER NOT NULL DEFAULT 0, -- 1 = 그레이트에이치 대표 소유 사무소 (길벗부동산)
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -117,21 +118,22 @@ CREATE TABLE IF NOT EXISTS ad_contracts (
 );
 CREATE INDEX IF NOT EXISTS ix_ads_office ON ad_contracts(office_id);
 
--- 거래 확인 후기 (계약서 사진은 확인 즉시 파기, 여기엔 확인 결과만)
+-- 중개보수 영수증 확인 후기 (영수증 원본은 저장하지 않고 중복검사 값만)
 CREATE TABLE IF NOT EXISTS reviews (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   office_id       INTEGER NOT NULL REFERENCES offices(id),
   author_area     TEXT,               -- 예: 마곡동 손님
   property_type   TEXT NOT NULL,      -- 아파트 / 오피스텔 / 빌라 / 상가·사무실 / 토지
   deal_type       TEXT NOT NULL,      -- 매매 / 전세 / 월세
-  building_name   TEXT,
-  contract_month  TEXT NOT NULL,      -- YYYY-MM (계약 후 1년 안에만 작성)
-  score_accuracy  INTEGER NOT NULL CHECK (score_accuracy BETWEEN 1 AND 5),
+  building_name   TEXT,               -- 내부 기록용, 공개 안 함
+  contract_month  TEXT NOT NULL,      -- YYYY-MM (계약 후 1년 안에만 작성, 공개 안 함)
+  receipt_hash    TEXT UNIQUE,        -- 사무소 등록번호+결제일+승인번호의 SHA-256 (같은 영수증 재사용 방지)
+  score_accuracy  INTEGER NOT NULL CHECK (score_accuracy BETWEEN 1 AND 5), -- 중개보수·계약 절차를 미리 설명받았나요
   score_manner    INTEGER NOT NULL CHECK (score_manner BETWEEN 1 AND 5),
   score_local     INTEGER NOT NULL CHECK (score_local BETWEEN 1 AND 5),
   body            TEXT NOT NULL,
   verified_at     TEXT,               -- 거래 확인 시각
-  status          TEXT NOT NULL DEFAULT '확인 대기', -- 확인 대기 / 게시 / 임시 가림 / 대가 의심 / 반려
+  status          TEXT NOT NULL DEFAULT '확인 대기', -- 확인 대기 / 게시 / 임시 가림 / 제외(대가 확인 등, 비공개) / 반려
   hidden_until    TEXT,               -- 임시조치 종료일 (최대 30일)
   owner_reply     TEXT,
   created_at      TEXT NOT NULL DEFAULT (datetime('now'))
@@ -144,6 +146,7 @@ CREATE TABLE IF NOT EXISTS review_reports (
   reason      TEXT NOT NULL,          -- 욕설 / 개인정보 / 사실과 다름 / 권리침해
   reporter    TEXT,
   result      TEXT,
+  notified_at TEXT,                   -- 신청인·작성자에게 조치를 알린 시각 (정보통신망법 44조의2)
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

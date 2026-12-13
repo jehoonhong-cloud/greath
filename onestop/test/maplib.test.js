@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   normalizeSeoulRow, isVisible, utmkToWgs84, wgs84ToUtmk, distanceM, adActive, cleanSelfTags,
-  checkAdText, reviewSummary, arrangeList,
+  checkAdText, reviewSummary, arrangeList, receiptHash, withinMonths,
 } from '../src/maplib.js';
 
 // 서울시 landBizInfo 실제 응답 한 줄 (2026-12-13 샘플)
@@ -34,16 +34,23 @@ assert.deepEqual(cleanSelfTags(['오피스텔 전월세', '아파트 매매', '�
 assert.deepEqual(checkAdText('마곡 1위 추천 사무소'), ['1위', '추천']);
 
 const rv = [
-  { status: '게시', property_type: '오피스텔', deal_type: '월세', building_name: '류마타워Ⅱ', score_accuracy: 5, score_manner: 4, score_local: 5 },
-  { status: '게시', property_type: '오피스텔', deal_type: '전세', building_name: '류마타워Ⅱ', score_accuracy: 3, score_manner: 4, score_local: 4 },
-  { status: '게시', property_type: '아파트', deal_type: '매매', building_name: '류마타워Ⅱ', score_accuracy: 4, score_manner: 5, score_local: 3 },
-  { status: '확인 대기', property_type: '아파트', deal_type: '매매', score_accuracy: 1, score_manner: 1, score_local: 1 },
+  { status: '게시', contract_month: '2026-10', property_type: '오피스텔', deal_type: '월세', score_accuracy: 5, score_manner: 4, score_local: 5 },
+  { status: '게시', contract_month: '2026-08', property_type: '오피스텔', deal_type: '전세', score_accuracy: 3, score_manner: 4, score_local: 4 },
+  { status: '게시', contract_month: '2026-01', property_type: '아파트', deal_type: '매매', score_accuracy: 4, score_manner: 5, score_local: 3 },
+  { status: '게시', contract_month: '2025-06', property_type: '빌라', deal_type: '전세', score_accuracy: 1, score_manner: 1, score_local: 1 },
+  { status: '확인 대기', contract_month: '2026-11', property_type: '아파트', deal_type: '매매', score_accuracy: 1, score_manner: 1, score_local: 1 },
+  { status: '제외', contract_month: '2026-11', property_type: '아파트', deal_type: '매매', score_accuracy: 5, score_manner: 5, score_local: 5 },
 ];
-const s = reviewSummary(rv);
-assert.equal(s.count, 3, '확인 안 된 후기는 안 셈');
+const s = reviewSummary(rv, '2026-12-13');
+assert.equal(s.count, 3, '게시 상태 + 최근 12개월만 셈');
 assert.deepEqual(s.fields[0], { label: '오피스텔 전월세', count: 2 });
-assert.deepEqual(s.buildings, [{ name: '류마타워Ⅱ', count: 3 }]);
+assert.equal(s.buildings, undefined, '건물 태그는 공개 안 함');
 assert.deepEqual(s.scores, { accuracy: 4, manner: 4.3, local: 4 });
+assert.ok(withinMonths('2025-12', '2026-12-13')); assert.ok(!withinMonths('2025-11', '2026-12-13')); assert.ok(!withinMonths('2027-01', '2026-12-13'));
+const h1 = await receiptHash('11500-2017-00077', '2026-11-02', '1234 5678');
+assert.equal(h1, await receiptHash('11500201700077', '2026-11-02', '12345678'), '공백·하이픈 차이는 같은 영수증');
+assert.notEqual(h1, await receiptHash('11500-2017-00077', '2026-11-02', '12345679'));
+assert.ok(isVisible({ status: '확인 중' }), '수집 누락은 숨기지 않음');
 assert.equal(reviewSummary([]).scores.accuracy, null);
 
 const center = { lat: 37.5601, lon: 126.8255 };
