@@ -82,7 +82,7 @@ export function normalizeTitle(t) {
     grnd_flr_cnt: num(t.grndFlrCnt),
     ugrnd_flr_cnt: num(t.ugrndFlrCnt),
     use_apr_day: t.useAprDay || '',
-    parking_cnt: parking,
+    parking_cnt: parking > 0 ? parking : null, // 대장에 없으면 직접 입력
     elevator_cnt: (num(t.rideUseElvtCnt) || 0) + (num(t.emgenUseElvtCnt) || 0),
     hhld_cnt: num(t.hhldCnt),
     ho_cnt: num(t.hoCnt),
@@ -92,17 +92,30 @@ export function normalizeTitle(t) {
 }
 
 // 전유공용면적(getBrExposPubuseAreaInfo) → 해당 호 전용면적·공용면적
-export function exclusiveArea(list, hoNm) {
-  const ho = String(hoNm || '').replace(/호$/, '');
-  const mine = list.filter((r) => String(r.hoNm || '').replace(/호$/, '') === ho);
+const normHo = (v) => String(v || '').replace(/\s/g, '').replace(/호$/, '');
+const normDong = (v) => String(v || '').replace(/\s/g, '').replace(/동$/, '');
+
+export function exclusiveArea(list, hoNm, dongNm) {
+  const ho = normHo(hoNm);
+  const dong = normDong(dongNm);
+  let mine = list.filter((r) => normHo(r.hoNm) === ho);
+  if (dong) mine = mine.filter((r) => normDong(r.dongNm) === dong);
+  if (!mine.length) {
+    const cands = [...new Set(list.map((r) => r.hoNm).filter((h) => h && normHo(h).endsWith(ho)))].slice(0, 10);
+    return { error: `${hoNm}호가 대장에 없어요`, candidates: cands };
+  }
+  const dongs = [...new Set(mine.map((r) => normDong(r.dongNm)))];
+  if (dongs.length > 1) return { error: '같은 호수가 여러 동에 있어요. 동을 넣어 주세요', dongs };
   let excl = 0;
   let common = 0;
   let floor = '';
+  let purps = '';
   for (const r of mine) {
-    if (r.exposPubuseGbCdNm === '전유') { excl += num(r.area) || 0; floor = r.flrNoNm || floor; }
+    if (r.exposPubuseGbCdNm === '전유') { excl += num(r.area) || 0; floor = r.flrNoNm || floor; purps = r.mainPurpsCdNm || purps; }
     else common += num(r.area) || 0;
   }
-  return mine.length ? { excl_area: round2(excl), common_area: round2(common), floor } : null;
+  if (!excl) return { error: '전유 면적이 대장에 없어요' };
+  return { excl_area: round2(excl), common_area: round2(common), floor, unit_purps: purps };
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -146,14 +159,14 @@ export const REQUIRED = [
 ];
 
 export function adFacts(p, office) {
-  const area = p.excl_area || p.tot_area;
+  const area = p.excl_area; // 연면적(건물 전체)은 매물 면적으로 쓰지 않음
   return {
     office: { name: office.name, addr: office.addr, tel: office.tel, reg_no: office.reg_no, ceo: office.ceo },
     p: {
       addr: p.road_addr || p.jibun_addr,
-      area: area ? `${p.excl_area ? '전용' : '연면적'} ${area}㎡(${pyeong(area)}평)` : '',
+      area: area ? `전용 ${area}㎡(${pyeong(area)}평)` : '',
       price: p.price ? priceText(p) : '',
-      kind: p.main_purps,
+      kind: p.unit_purps || p.main_purps, // 상가 섞인 건물은 호실 용도 우선
       deal_type: p.deal_type,
       total_floor: p.grnd_flr_cnt ? `지상 ${p.grnd_flr_cnt}층${p.ugrnd_flr_cnt ? ` / 지하 ${p.ugrnd_flr_cnt}층` : ''}` : '',
       floor: p.floor,
@@ -162,7 +175,7 @@ export function adFacts(p, office) {
       rooms: p.rooms ?? '',
       baths: p.baths ?? '',
       move_in: p.move_in,
-      parking: p.parking_cnt !== null && p.parking_cnt !== undefined && p.parking_cnt !== '' ? `${p.parking_cnt}대(건물 전체)` : '',
+      parking: p.parking_cnt !== null && p.parking_cnt !== undefined && p.parking_cnt !== '' ? `${p.parking_cnt}대${p.parking_note ? `(${p.parking_note})` : ''}` : '',
       maintenance_fee: p.maintenance_fee !== null && p.maintenance_fee !== undefined && p.maintenance_fee !== '' ? `${p.maintenance_fee}만원` : '',
     },
   };
@@ -215,7 +228,7 @@ export function buildAd(channel, p, office) {
         '',
         ...factLines(f),
         '',
-        p.memo ? `한 줄 소개: ${p.memo}` : '',
+        p.ad_desc ? `한 줄 소개: ${p.ad_desc}` : '',
         '',
         '건물 정보는 국토교통부 건축물대장 기준이에요. 방문 전 연락 주시면 자세히 안내해 드려요.',
         '',
@@ -238,7 +251,7 @@ export function buildAd(channel, p, office) {
       body = [
         title,
         '',
-        p.memo || `${f.p.kind} ${f.p.deal_type} 매물이에요.`,
+        p.ad_desc || `${f.p.kind} ${f.p.deal_type} 매물이에요.`,
         '',
         ...factLines(f),
         '',
@@ -250,7 +263,7 @@ export function buildAd(channel, p, office) {
       body = [
         `■ ${CHANNELS[channel] || channel} 입력용 정리표`,
         `거래유형: ${f.p.deal_type}`,
-        `매물종류(건축물대장 주용도): ${f.p.kind}`,
+        `매물종류(건축물대장 기준): ${f.p.kind}`,
         `주소: ${f.p.addr}${p.dong_nm ? ` ${p.dong_nm}` : ''}${p.ho_nm ? ` ${p.ho_nm}호(광고 노출 시 호수는 비공개 선택)` : ''}`,
         `가격: ${f.p.price}`,
         `면적: ${f.p.area}`,
@@ -261,7 +274,7 @@ export function buildAd(channel, p, office) {
         `총주차대수: ${f.p.parking}`,
         `관리비: ${f.p.maintenance_fee}`,
         `입주가능일: ${f.p.move_in}`,
-        `매물설명: ${p.memo || ''}`,
+        `매물설명: ${p.ad_desc || ''}`,
       ].join('\n');
   }
   return { channel, label: CHANNELS[channel] || channel, body, check_ok: check.ok, missing: check.missing };

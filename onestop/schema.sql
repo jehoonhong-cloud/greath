@@ -40,7 +40,10 @@ CREATE TABLE IF NOT EXISTS properties (
   rooms           INTEGER,
   baths           INTEGER,
   move_in         TEXT,            -- 입주가능일 (즉시 / 협의 / 날짜)
-  memo            TEXT,
+  unit_purps      TEXT,            -- 호실 용도(전유부). 광고 종류는 이 값 우선
+  parking_note    TEXT,            -- 예: 단지 전체
+  ad_desc         TEXT,            -- 광고에 들어가는 설명
+  memo            TEXT,            -- 내부 메모(광고에 안 나감)
   status          TEXT NOT NULL DEFAULT '접수', -- 접수 / 광고중 / 거래완료 / 취소
   created_at      TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at      TEXT NOT NULL DEFAULT (datetime('now'))

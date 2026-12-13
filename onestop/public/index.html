@@ -74,8 +74,11 @@
       <div><label>방 수</label><input id="rooms" type="number"></div>
       <div><label>욕실 수</label><input id="baths" type="number"></div>
       <div><label>입주 가능일</label><input id="move_in" placeholder="즉시 / 협의 / 2027-02-01"></div>
+      <div><label>전용면적 (㎡, 대장 값 자동)</label><input id="excl_area" type="number" step="0.01"></div>
+      <div><label>주차대수 (대장에 없으면 입력)</label><input id="parking_cnt" type="number"></div>
     </div>
-    <div style="margin-top:10px"><label>메모 (광고 설명에 들어가요)</label><textarea id="memo" rows="2"></textarea></div>
+    <div style="margin-top:10px"><label>광고 설명 (광고에 들어가요)</label><textarea id="ad_desc" rows="2" placeholder="예: 마곡나루역 도보 5분, 채광 좋아요"></textarea></div>
+    <div style="margin-top:10px"><label>내부 메모 (광고에 안 나가요)</label><textarea id="memo" rows="2"></textarea></div>
     <label style="margin-top:10px"><input type="checkbox" id="consent" style="width:auto"> 손님께 연락처·매물 정보를 광고 진행 목적으로 보관한다고 안내하고 동의를 받았어요</label>
     <div style="margin-top:12px"><button onclick="save()">저장</button> <span id="saved" class="ok"></span></div>
   </section>
@@ -95,7 +98,7 @@
 </main>
 <script>
 const CH = { naver:'네이버부동산', hanbang:'한방', nemo:'네모', zigbang:'직방', dabang:'다방', daangn:'당근', blog:'블로그', instagram:'인스타' };
-let juso = null, bld = null, propertyId = null;
+let juso = null, bld = null, propertyId = null, savedPnu = null;
 const token = localStorage.getItem('onestop_token') || '';
 const $ = (id) => document.getElementById(id);
 const show = (id) => $(id).classList.remove('hidden');
@@ -116,37 +119,56 @@ async function lookup() {
   show('s2');
   $('picked').textContent = juso.roadAddr;
   $('facts').innerHTML = '조회 중…'; $('bldWarn').textContent = '';
+  bld = null; $('excl_area').value = ''; $('parking_cnt').value = '';
   try {
     bld = await api('/api/building', { method: 'POST', body: JSON.stringify({ juso, dong_nm: $('dong').value, ho_nm: $('ho').value }) });
     const b = bld.building;
     const f = [['건물명', b.bld_nm], ['동', b.dong_nm], ['주용도', b.main_purps], ['구조', b.structure], ['연면적', b.tot_area && b.tot_area + '㎡'],
       ['전용면적', b.excl_area && b.excl_area + '㎡'], ['층수', b.grnd_flr_cnt && `지상 ${b.grnd_flr_cnt} / 지하 ${b.ugrnd_flr_cnt || 0}`],
-      ['사용승인일', b.use_apr_day], ['주차', b.parking_cnt + '대'], ['승강기', b.elevator_cnt + '대'], ['세대수', b.hhld_cnt]];
+      ['사용승인일', b.use_apr_day], ['주차', b.parking_cnt ? `${b.parking_cnt}대${b.parking_note ? ` (${b.parking_note})` : ''}` : ''], ['승강기', b.elevator_cnt + '대'], ['세대수', b.hhld_cnt]];
+    f.splice(6, 0, ['호실 용도', b.unit_purps]);
     $('facts').innerHTML = f.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `<div><b>${k}</b>${v}</div>`).join('');
-    if (!bld.titleCount) $('bldWarn').textContent = '건축물대장에 등록된 건물이 없어요 (토지만 있거나 무허가일 수 있어요)';
-    if (bld.titleCount > 1 && !$('dong').value) $('bldWarn').textContent = `이 지번에 건물이 ${bld.titleCount}동 있어요. 동을 넣고 다시 조회해 주세요.`;
-    if (bld.unitError) $('bldWarn').textContent = '전용면적 조회 실패: ' + bld.unitError;
-    if (b.floor && !$('floor').value) $('floor').value = b.floor;
-  } catch (e) { $('facts').innerHTML = ''; alertBox(e); }
+    const w = [...(bld.warnings || [])];
+    if (!bld.titleCount) w.push('건축물대장에 등록된 건물이 없어요 (토지만 있거나 미등재 건물일 수 있어요)');
+    if (bld.unit && bld.unit.error) {
+      let m = '호 조회: ' + bld.unit.error;
+      if (bld.unit.candidates && bld.unit.candidates.length) m += ` (대장 표기 후보: ${bld.unit.candidates.join(', ')})`;
+      if (bld.unit.dongs) m += ` (${bld.unit.dongs.join(', ')}동)`;
+      w.push(m);
+    }
+    if (b.parking_cnt === null || b.parking_cnt === undefined) w.push('주차대수가 대장에 없어요. 직접 입력해 주세요');
+    if (!b.excl_area) w.push('전용면적을 직접 입력해 주세요 (건물 전체 연면적은 광고에 쓰지 않아요)');
+    $('bldWarn').innerHTML = w.map((x) => '• ' + x).join('<br>');
+    if (b.floor) $('floor').value = b.floor;
+    if (b.excl_area) $('excl_area').value = b.excl_area;
+    if (b.parking_cnt) $('parking_cnt').value = b.parking_cnt;
+  } catch (e) { bld = null; $('facts').innerHTML = ''; $('bldWarn').textContent = e.message; }
 }
 async function save() {
+  if (!bld) return alert('물건지 정보를 먼저 조회해 주세요');
   const b = bld.building, v = (id) => $(id).value;
   const n = (id) => v(id) === '' ? undefined : Number(v(id));
   const body = {
     customer: { name: v('c_name'), phone: v('c_phone'), consent: $('consent').checked },
     property: {
       road_addr: juso.roadAddr, jibun_addr: juso.jibunAddr, pnu: bld.key.pnu, dong_nm: v('dong') || b.dong_nm, ho_nm: v('ho'),
-      bld_nm: b.bld_nm, main_purps: b.main_purps, structure: b.structure, tot_area: b.tot_area, excl_area: b.excl_area,
-      grnd_flr_cnt: b.grnd_flr_cnt, ugrnd_flr_cnt: b.ugrnd_flr_cnt, use_apr_day: b.use_apr_day, parking_cnt: b.parking_cnt,
+      bld_nm: b.bld_nm, main_purps: b.main_purps, unit_purps: b.unit_purps, structure: b.structure, tot_area: b.tot_area, excl_area: n('excl_area'),
+      grnd_flr_cnt: b.grnd_flr_cnt, ugrnd_flr_cnt: b.ugrnd_flr_cnt, use_apr_day: b.use_apr_day, parking_cnt: n('parking_cnt'), parking_note: n('parking_cnt') === b.parking_cnt ? b.parking_note : '',
       elevator_cnt: b.elevator_cnt, hhld_cnt: b.hhld_cnt, deal_type: v('deal_type'), price: n('price'), monthly_rent: n('monthly_rent'),
       maintenance_fee: n('maintenance_fee'), floor: v('floor'), direction: v('direction'), rooms: n('rooms'), baths: n('baths'),
-      move_in: v('move_in'), memo: v('memo'),
+      move_in: v('move_in'), ad_desc: v('ad_desc'), memo: v('memo'),
     },
     raws: bld.raws,
   };
   try {
-    const r = await api('/api/inquiries', { method: 'POST', body: JSON.stringify(body) });
-    propertyId = r.property_id; $('saved').textContent = `저장했어요 (매물 #${propertyId})`;
+    if (propertyId && savedPnu === body.property.pnu + body.property.ho_nm) {
+      await api(`/api/properties/${propertyId}`, { method: 'PATCH', body: JSON.stringify(body.property) });
+      $('saved').textContent = `고쳐서 저장했어요 (매물 #${propertyId})`;
+    } else {
+      const r = await api('/api/inquiries', { method: 'POST', body: JSON.stringify(body) });
+      propertyId = r.property_id; savedPnu = body.property.pnu + body.property.ho_nm;
+      $('saved').textContent = `저장했어요 (매물 #${propertyId})`;
+    }
     show('s4'); refresh();
   } catch (e) { alertBox(e); }
 }
@@ -155,7 +177,7 @@ async function makeAds() {
   try {
     const ads = await api(`/api/properties/${propertyId}/ads`, { method: 'POST', body: JSON.stringify({ channels }) });
     $('ads').innerHTML = ads.map((a, i) => `<div class="ad"><b>${a.label}</b> ${a.check_ok ? '<span class="ok">표시사항 다 들어갔어요</span>' : `<span class="warn">빠진 표시사항: ${a.missing.join(', ')}</span>`}
-      <pre id="ad${i}">${a.body.replace(/</g, '&lt;')}</pre><button class="ghost" onclick="navigator.clipboard.writeText($('ad${i}').innerText)">복사</button></div>`).join('');
+      <pre id="ad${i}">${a.body.replace(/</g, '&lt;')}</pre>${a.check_ok ? `<button class="ghost" onclick="navigator.clipboard.writeText($('ad${i}').innerText)">복사</button>` : '<span class="note">빠진 항목을 채우고 다시 만들면 복사할 수 있어요</span>'}</div>`).join('');
   } catch (e) { alertBox(e); }
 }
 async function refresh() {
