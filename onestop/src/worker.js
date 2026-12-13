@@ -1,0 +1,155 @@
+// Cloudflare Worker: 원스톱 매물 광고 API + 관리 화면
+import {
+  JUSO_URL, BLDG_URL, CHANNELS, jusoToKey, simplifyJuso, items,
+  pickTitle, normalizeTitle, exclusiveArea, buildAd,
+} from './lib.js';
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+
+function office(env) {
+  return {
+    name: env.OFFICE_NAME, addr: env.OFFICE_ADDR, tel: env.OFFICE_TEL,
+    reg_no: env.OFFICE_REG_NO, ceo: env.OFFICE_CEO,
+  };
+}
+
+function authorized(req, env) {
+  if (!env.ADMIN_TOKEN) return true; // 로컬 테스트
+  const h = req.headers.get('authorization') || '';
+  return h === `Bearer ${env.ADMIN_TOKEN}`;
+}
+
+async function searchAddress(env, keyword) {
+  const u = new URL(JUSO_URL);
+  u.search = new URLSearchParams({
+    confmKey: env.JUSO_SEARCH_KEY, currentPage: '1', countPerPage: '10', keyword, resultType: 'json',
+  });
+  const r = await fetch(u);
+  const j = await r.json();
+  const common = j?.results?.common;
+  if (common && common.errorCode !== '0') throw new Error(`주소 검색 오류: ${common.errorMessage}`);
+  return (j?.results?.juso || []).map(simplifyJuso);
+}
+
+async function bldg(env, op, key, extra = {}) {
+  const u = new URL(`${BLDG_URL}/${op}`);
+  const params = new URLSearchParams({
+    sigunguCd: key.sigunguCd, bjdongCd: key.bjdongCd, platGbCd: key.platGbCd,
+    bun: key.bun, ji: key.ji, numOfRows: '100', pageNo: '1', _type: 'json', ...extra,
+  });
+  // 공공데이터포털 키는 인코딩 키(%가 들어 있음)와 디코딩 키 둘 다 받아 줌
+  const k = env.DATA_GO_KR_BLDG_KEY || '';
+  u.search = `serviceKey=${k.includes('%') ? k : encodeURIComponent(k)}&${params}`;
+  const r = await fetch(u);
+  const text = await r.text();
+  let j;
+  try { j = JSON.parse(text); } catch { throw new Error(`건축물대장 응답 오류: ${text.slice(0, 200)}`); }
+  const header = j?.response?.header;
+  if (header && header.resultCode && header.resultCode !== '00') throw new Error(`건축물대장 오류: ${header.resultMsg}`);
+  return { raw: text, list: items(j) };
+}
+
+async function lookupBuilding(env, juso, dongNm, hoNm) {
+  const key = jusoToKey(juso);
+  const title = await bldg(env, 'getBrTitleInfo', key);
+  const info = normalizeTitle(pickTitle(title.list, dongNm));
+  const raws = [{ source: 'getBrTitleInfo', payload: title.raw }];
+  let units = null;
+  if (hoNm) {
+    try {
+      const extra = { hoNm: String(hoNm).replace(/호$/, '') };
+      if (dongNm) extra.dongNm = String(dongNm).replace(/동$/, '');
+      const expos = await bldg(env, 'getBrExposPubuseAreaInfo', key, extra);
+      units = exclusiveArea(expos.list, hoNm);
+      raws.push({ source: 'getBrExposPubuseAreaInfo', payload: expos.raw });
+    } catch (e) {
+      units = { error: e.message };
+    }
+  }
+  return { key, building: { ...info, ...(units && !units.error ? units : {}) }, unitError: units?.error, raws, titleCount: title.list.length };
+}
+
+const PROPERTY_FIELDS = [
+  'road_addr', 'jibun_addr', 'pnu', 'dong_nm', 'ho_nm', 'bld_nm', 'main_purps', 'structure', 'tot_area', 'excl_area',
+  'grnd_flr_cnt', 'ugrnd_flr_cnt', 'use_apr_day', 'parking_cnt', 'elevator_cnt', 'hhld_cnt', 'deal_type', 'price',
+  'monthly_rent', 'maintenance_fee', 'floor', 'direction', 'rooms', 'baths', 'move_in', 'memo',
+];
+
+async function saveInquiry(env, body) {
+  const c = body.customer || {};
+  if (!c.name || !c.phone) throw new Error('손님 이름과 연락처를 넣어 주세요');
+  if (!c.consent) throw new Error('개인정보 수집 동의를 받았는지 체크해 주세요');
+  const phone = String(c.phone).replace(/[^0-9]/g, '');
+  await env.DB.prepare(
+    `INSERT INTO customers (name, phone, consent_at, consent_note) VALUES (?, ?, datetime('now'), ?)
+     ON CONFLICT(phone) DO UPDATE SET name = excluded.name`,
+  ).bind(c.name, phone, c.consent_note || '통화 중 구두 동의').run();
+  const cust = await env.DB.prepare('SELECT id FROM customers WHERE phone = ?').bind(phone).first();
+  const p = body.property || {};
+  const cols = PROPERTY_FIELDS.filter((k) => p[k] !== undefined && p[k] !== '');
+  const res = await env.DB.prepare(
+    `INSERT INTO properties (customer_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+  ).bind(cust.id, ...cols.map((k) => p[k])).run();
+  const propertyId = res.meta.last_row_id;
+  for (const r of body.raws || []) {
+    await env.DB.prepare('INSERT INTO building_raw (property_id, source, payload) VALUES (?, ?, ?)')
+      .bind(propertyId, r.source, r.payload).run();
+  }
+  return { customer_id: cust.id, property_id: propertyId };
+}
+
+async function makeAds(env, propertyId, channels) {
+  const p = await env.DB.prepare('SELECT * FROM properties WHERE id = ?').bind(propertyId).first();
+  if (!p) throw new Error('매물을 찾을 수 없어요');
+  const out = [];
+  for (const ch of channels) {
+    if (!CHANNELS[ch]) continue;
+    const ad = buildAd(ch, p, office(env));
+    await env.DB.prepare('INSERT INTO ads (property_id, channel, body, check_ok, check_missing) VALUES (?, ?, ?, ?, ?)')
+      .bind(propertyId, ch, ad.body, ad.check_ok ? 1 : 0, ad.missing.join(', ')).run();
+    out.push(ad);
+  }
+  return out;
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('not found', { status: 404 });
+    if (!authorized(req, env)) return json({ error: '로그인이 필요해요' }, 401);
+    try {
+      if (url.pathname === '/api/address' && req.method === 'GET') {
+        return json(await searchAddress(env, url.searchParams.get('q') || ''));
+      }
+      if (url.pathname === '/api/building' && req.method === 'POST') {
+        const b = await req.json();
+        return json(await lookupBuilding(env, b.juso, b.dong_nm, b.ho_nm));
+      }
+      if (url.pathname === '/api/inquiries' && req.method === 'POST') {
+        return json(await saveInquiry(env, await req.json()));
+      }
+      if (url.pathname === '/api/inquiries' && req.method === 'GET') {
+        const r = await env.DB.prepare(
+          `SELECT p.id, p.road_addr, p.dong_nm, p.ho_nm, p.main_purps, p.deal_type, p.price, p.monthly_rent, p.status,
+                  p.created_at, c.name, c.phone
+             FROM properties p JOIN customers c ON c.id = p.customer_id ORDER BY p.id DESC LIMIT 100`,
+        ).all();
+        return json(r.results);
+      }
+      const m = url.pathname.match(/^\/api\/properties\/(\d+)\/(ads|status)$/);
+      if (m && req.method === 'POST') {
+        const b = await req.json();
+        if (m[2] === 'ads') return json(await makeAds(env, Number(m[1]), b.channels || []));
+        await env.DB.prepare(`UPDATE properties SET status = ?, updated_at = datetime('now') WHERE id = ?`).bind(b.status, Number(m[1])).run();
+        if (b.status === '거래완료' || b.status === '취소') {
+          await env.DB.prepare(`UPDATE ads SET status = '내림 필요' WHERE property_id = ? AND status = '게시'`).bind(Number(m[1])).run();
+        }
+        return json({ ok: true });
+      }
+      return json({ error: 'not found' }, 404);
+    } catch (e) {
+      return json({ error: e.message }, 400);
+    }
+  },
+};
