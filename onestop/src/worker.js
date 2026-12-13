@@ -3,6 +3,7 @@ import {
   JUSO_URL, BLDG_URL, CHANNELS, jusoToKey, simplifyJuso, items,
   pickTitle, normalizeTitle, exclusiveArea, buildAd, normDong, normHo,
 } from './lib.js';
+import { handleMapPublic, handleMapAdmin, scheduled } from './map.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -185,8 +186,21 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(req) : new Response('not found', { status: 404 });
+    try {
+      // 중개사 지도: 손님용 공개 API는 로그인 없이
+      if (url.pathname.startsWith('/api/map/')) {
+        const pub = await handleMapPublic(req, env, url);
+        if (pub) return pub;
+      }
+    } catch (e) {
+      return json({ error: e.message }, 400);
+    }
     if (!authorized(req, env)) return json({ error: '로그인이 필요해요' }, 401);
     try {
+      if (url.pathname.startsWith('/api/map/')) {
+        const admin = await handleMapAdmin(req, env, url);
+        if (admin) return admin;
+      }
       if (url.pathname === '/api/address' && req.method === 'GET') {
         return json(await searchAddress(env, url.searchParams.get('q') || ''));
       }
@@ -229,5 +243,8 @@ export default {
     } catch (e) {
       return json({ error: e.message }, 400);
     }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(scheduled(event, env));
   },
 };

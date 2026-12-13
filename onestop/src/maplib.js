@@ -1,0 +1,167 @@
+// 중개사 지도: 공공데이터 정리, 좌표 변환, 후기 집계, 광고 표시 규칙
+
+export const SEOUL_URL = 'http://openapi.seoul.go.kr:8088';
+export const JUSO_COORD_URL = 'https://business.juso.go.kr/addrlink/addrCoordApi.do';
+
+export const PROPERTY_TYPES = ['아파트', '오피스텔', '빌라', '상가·사무실', '토지'];
+export const DEAL_TYPES = ['매매', '전세', '월세'];
+export const MAX_SELF_TAGS = 3;
+export const MAX_AD_SLOTS = 2;
+// 광고 자리에 쓰면 안 되는 말 (순위·인증 오해)
+export const BANNED_AD_WORDS = ['1위', '추천', '인증', '최고', '보장', '공식'];
+
+// 서울시 landBizInfo 한 줄 → offices 표의 한 줄
+export function normalizeSeoulRow(r) {
+  const addr = String(r.ADDR || '').trim();
+  return {
+    sys_reg_no: String(r.SYS_REG_NO || '').trim(),
+    reg_no: String(r.REST_BRKR_INFO || '').trim(),
+    name: String(r.BZMN_CONM || '').trim(),
+    ceo: String(r.MDT_BSNS_NM || '').trim(),
+    tel: String(r.TELNO || '').split(',')[0].trim(),
+    addr,
+    sgg_cd: String(r.SGG_CD || '').trim(),
+    gu: String(r.CGG_CD || '').trim(),
+    dong: String(r.LGL_DONG_NM || '').trim(),
+    status: String(r.STTS_SE || '').trim(),
+    adm_cd: String(r.STDG_CD || '').trim(),
+    rn_mgt_sn: String(r.ROAD_CD || '').trim(),
+    bld_mnnm: String(Number(r.BMNO || 0)),
+    bld_slno: String(Number(r.BSNO || 0)),
+    udrt_yn: /(?:로|길)\s*지하\s*\d/.test(addr) ? '1' : '0',
+  };
+}
+
+// 지도에 보일 사무소인지: 영업중만
+export function isVisible(office) {
+  return office.status === '영업중';
+}
+
+// 도로명주소 좌표제공 API 파라미터
+export function coordParams(o, key) {
+  return new URLSearchParams({
+    confmKey: key, admCd: o.adm_cd, rnMgtSn: o.rn_mgt_sn, udrtYn: o.udrt_yn,
+    buldMnnm: o.bld_mnnm, buldSlno: o.bld_slno, resultType: 'json',
+  });
+}
+
+// ---- UTM-K(EPSG:5179, GRS80) ↔ WGS84 ----
+const A = 6378137;
+const F = 1 / 298.257222101;
+const E2 = F * (2 - F);
+const EP2 = E2 / (1 - E2);
+const K0 = 0.9996;
+const LAT0 = (38 * Math.PI) / 180;
+const LON0 = (127.5 * Math.PI) / 180;
+const FE = 1000000;
+const FN = 2000000;
+const rad = (d) => (d * Math.PI) / 180;
+const deg = (r) => (r * 180) / Math.PI;
+
+function meridian(phi) {
+  return A * ((1 - E2 / 4 - (3 * E2 ** 2) / 64 - (5 * E2 ** 3) / 256) * phi
+    - ((3 * E2) / 8 + (3 * E2 ** 2) / 32 + (45 * E2 ** 3) / 1024) * Math.sin(2 * phi)
+    + ((15 * E2 ** 2) / 256 + (45 * E2 ** 3) / 1024) * Math.sin(4 * phi)
+    - ((35 * E2 ** 3) / 3072) * Math.sin(6 * phi));
+}
+const M0 = meridian(LAT0);
+
+export function wgs84ToUtmk(lat, lon) {
+  const phi = rad(lat);
+  const N = A / Math.sqrt(1 - E2 * Math.sin(phi) ** 2);
+  const T = Math.tan(phi) ** 2;
+  const C = EP2 * Math.cos(phi) ** 2;
+  const Aa = (rad(lon) - LON0) * Math.cos(phi);
+  const M = meridian(phi);
+  const x = FE + K0 * N * (Aa + ((1 - T + C) * Aa ** 3) / 6 + ((5 - 18 * T + T ** 2 + 72 * C - 58 * EP2) * Aa ** 5) / 120);
+  const y = FN + K0 * (M - M0 + N * Math.tan(phi) * (Aa ** 2 / 2 + ((5 - T + 9 * C + 4 * C ** 2) * Aa ** 4) / 24
+    + ((61 - 58 * T + T ** 2 + 600 * C - 330 * EP2) * Aa ** 6) / 720));
+  return { x, y };
+}
+
+export function utmkToWgs84(x, y) {
+  const M = M0 + (y - FN) / K0;
+  const mu = M / (A * (1 - E2 / 4 - (3 * E2 ** 2) / 64 - (5 * E2 ** 3) / 256));
+  const e1 = (1 - Math.sqrt(1 - E2)) / (1 + Math.sqrt(1 - E2));
+  const phi1 = mu + ((3 * e1) / 2 - (27 * e1 ** 3) / 32) * Math.sin(2 * mu)
+    + ((21 * e1 ** 2) / 16 - (55 * e1 ** 4) / 32) * Math.sin(4 * mu)
+    + ((151 * e1 ** 3) / 96) * Math.sin(6 * mu)
+    + ((1097 * e1 ** 4) / 512) * Math.sin(8 * mu);
+  const s = Math.sin(phi1);
+  const c = Math.cos(phi1);
+  const C1 = EP2 * c ** 2;
+  const T1 = Math.tan(phi1) ** 2;
+  const N1 = A / Math.sqrt(1 - E2 * s ** 2);
+  const R1 = (A * (1 - E2)) / (1 - E2 * s ** 2) ** 1.5;
+  const D = (x - FE) / (N1 * K0);
+  const lat = phi1 - ((N1 * Math.tan(phi1)) / R1) * (D ** 2 / 2
+    - ((5 + 3 * T1 + 10 * C1 - 4 * C1 ** 2 - 9 * EP2) * D ** 4) / 24
+    + ((61 + 90 * T1 + 298 * C1 + 45 * T1 ** 2 - 252 * EP2 - 3 * C1 ** 2) * D ** 6) / 720);
+  const lon = LON0 + (D - ((1 + 2 * T1 + C1) * D ** 3) / 6
+    + ((5 - 2 * C1 + 28 * T1 - 3 * C1 ** 2 + 8 * EP2 + 24 * T1 ** 2) * D ** 5) / 120) / c;
+  return { lat: deg(lat), lon: deg(lon) };
+}
+
+// 두 지점 거리(m)
+export function distanceM(a, b) {
+  const R = 6371000;
+  const dLat = rad(b.lat - a.lat);
+  const dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// 오늘 광고 중인지 (YYYY-MM-DD 문자열 비교)
+export function adActive(ad, today) {
+  return !!ad && ad.start_date <= today && today <= ad.end_date;
+}
+
+// 사장님 소개 태그: 정해진 분야만, 최대 3개
+export function cleanSelfTags(tags) {
+  const ok = new Set();
+  for (const t of tags || []) {
+    const [p, d] = String(t).split(' ');
+    if (PROPERTY_TYPES.includes(p) && (!d || DEAL_TYPES.includes(d) || d === '전월세')) ok.add(d ? `${p} ${d}` : p);
+  }
+  return [...ok].slice(0, MAX_SELF_TAGS);
+}
+
+// 광고 소개글 검사: 순위·인증 표현 금지
+export function checkAdText(text) {
+  return BANNED_AD_WORDS.filter((w) => String(text || '').includes(w));
+}
+
+// 거래 확인된 후기만 모아서 분야 태그와 항목별 점수 계산
+export function reviewSummary(reviews) {
+  const ok = reviews.filter((r) => r.status === '게시');
+  const byField = {};
+  const byBuilding = {};
+  const score = { accuracy: 0, manner: 0, local: 0 };
+  for (const r of ok) {
+    const deal = r.deal_type === '매매' ? '매매' : '전월세';
+    const label = `${r.property_type} ${deal}`;
+    byField[label] = (byField[label] || 0) + 1;
+    if (r.building_name) byBuilding[r.building_name] = (byBuilding[r.building_name] || 0) + 1;
+    score.accuracy += r.score_accuracy;
+    score.manner += r.score_manner;
+    score.local += r.score_local;
+  }
+  const n = ok.length;
+  const avg = (v) => (n ? Math.round((v / n) * 10) / 10 : null);
+  return {
+    count: n,
+    fields: Object.entries(byField).sort((a, b) => b[1] - a[1]).map(([label, count]) => ({ label, count })),
+    buildings: Object.entries(byBuilding).filter(([, c]) => c >= 3).map(([name, count]) => ({ name, count })),
+    scores: { accuracy: avg(score.accuracy), manner: avg(score.manner), local: avg(score.local) },
+    paid_suspect: reviews.some((r) => r.status === '대가 의심'),
+  };
+}
+
+// 목록 순서: 광고 칸(가까운 광고 최대 2곳) + 가까운 순 전체 목록. 광고는 점수·순서에 영향 없음
+export function arrangeList(offices, center, today) {
+  const withDist = offices.map((o) => ({ ...o, distance_m: o.lat != null ? Math.round(distanceM(center, o)) : null }));
+  const byDist = (a, b) => (a.distance_m ?? 1e12) - (b.distance_m ?? 1e12);
+  const ads = withDist.filter((o) => adActive(o.ad, today)).sort(byDist).slice(0, MAX_AD_SLOTS);
+  const list = [...withDist].sort(byDist);
+  return { ads, list };
+}
