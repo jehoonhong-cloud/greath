@@ -19,3 +19,8 @@ OFFICE_CEO = "이세현"
 OFFICE_ADDR = "서울 강서구 마곡중앙로 59-17, 408호"
 OFFICE_TEL = "02-6225-3719"
 # 비밀값(.dev.vars 또는 wrangler secret): DATA_GO_KR_BLDG_KEY, JUSO_SEARCH_KEY, ADMIN_TOKEN
+# 중개사 지도: SEOUL_API_KEY(서울 열린데이터광장), JUSO_COORD_KEY(도로명주소 좌표제공)
+
+[triggers]
+# 매일 03:00 KST 사무소 목록 갱신, 15분마다 좌표 채우기
+crons = ["0 18 * * *", "*/15 * * * *"]

@@ -26,3 +26,13 @@ npm test
 - 매물 광고 게시는 개업공인중개사 본인 계정에서 본인이 직접 (공인중개사법 제18조의2). 프로그램은 완성본까지만 만든다.
 - 법정 표시사항이 빠지면 완성본에 빨간 경고가 뜬다. `wrangler.toml`의 OFFICE_TEL(사무소 전화)은 아직 비어 있다.
 - 거래완료·취소로 바꾸면 게시된 광고를 '내림 필요'로 표시한다.
+
+## 중개사 지도 (`/map.html`)
+손님용 공개 지도. 주변 중개사무소 전체 + 광고 사무소("광고" 표시) + 거래 확인 후기. 기획안: https://claude.ai/artifact/86fARcy84H2EZxe3Md5Ppf
+- `src/maplib.js` 서울시 데이터 정리, UTM-K→위경도 변환, 후기 집계, 광고 칸 규칙(가까운 광고 최대 2곳, 목록 순서와 분리)
+- `src/map.js` 공개 API(`GET /api/map/offices`, `GET /api/map/offices/:id/reviews`, 신고·수정 요청) + 관리 API(토큰: sync, geocode, profile, ads, reviews, inbox) + cron
+- 데이터: 서울시 부동산 중개업소 정보(landBizInfo, `SEOUL_API_KEY`) → 도로명주소 좌표제공 API(`JUSO_COORD_KEY`)로 위치
+- cron: 매일 03:00 KST 목록 갱신, 15분마다 좌표 40곳씩 채우기(무료 요금제 외부 호출 50번 제한)
+- 시연: `npm run db:map-demo` 후 `npm run dev` → http://localhost:8787/map.html (예시 사무소는 가짜, 운영 DB에 넣지 말 것)
+- 지켜야 할 것: 광고는 항상 "광고" 표시, 점수·순서에 영향 없음, 소개글에 '1위·추천·인증' 금지, 후기는 거래 확인된 것만(계약서 사진 저장 안 함), 신고 시 임시 가림 최대 30일(자동 복구 안 함), 손님 현재 위치는 서버로 보내지 않음
+- 확인 필요: 서울시 API가 http·8088 포트라 Cloudflare Worker에서 호출되는지 배포 후 확인

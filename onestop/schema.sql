@@ -73,3 +73,86 @@ CREATE TABLE IF NOT EXISTS ads (
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ix_ads_property ON ads(property_id);
+
+-- ===== 중개사 지도 =====
+-- 서울시 부동산 중개업소 정보(landBizInfo)에서 매일 갱신
+CREATE TABLE IF NOT EXISTS offices (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  sys_reg_no  TEXT NOT NULL UNIQUE,   -- 서울시 시스템등록번호
+  reg_no      TEXT,                   -- 중개사무소 등록번호
+  name        TEXT NOT NULL,
+  ceo         TEXT,                   -- 대표 공인중개사
+  tel         TEXT,
+  addr        TEXT,
+  sgg_cd      TEXT,
+  gu          TEXT,
+  dong        TEXT,
+  status      TEXT,                   -- 영업중 / 휴업 / 폐업 ...
+  adm_cd      TEXT, rn_mgt_sn TEXT, udrt_yn TEXT, bld_mnnm TEXT, bld_slno TEXT,
+  lat         REAL,
+  lon         REAL,
+  synced_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_offices_sgg ON offices(sgg_cd, status);
+
+-- 사장님이 직접 쓰는 소개 (광고 고객만 사진·소개글 노출)
+CREATE TABLE IF NOT EXISTS office_profiles (
+  office_id   INTEGER PRIMARY KEY REFERENCES offices(id),
+  self_tags   TEXT,                   -- JSON 배열, 최대 3개 (예: ["오피스텔 전월세"])
+  intro       TEXT,
+  hours       TEXT,
+  photo_url   TEXT,
+  affiliate   INTEGER NOT NULL DEFAULT 0, -- 1 = 그레이트에이치 관계사 (길벗부동산)
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 지도 광고 계약
+CREATE TABLE IF NOT EXISTS ad_contracts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id   INTEGER NOT NULL REFERENCES offices(id),
+  plan        TEXT,                   -- 2주 무료 체험 / 25만+지도 / 45만 / 79만
+  start_date  TEXT NOT NULL,          -- YYYY-MM-DD
+  end_date    TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_ads_office ON ad_contracts(office_id);
+
+-- 거래 확인 후기 (계약서 사진은 확인 즉시 파기, 여기엔 확인 결과만)
+CREATE TABLE IF NOT EXISTS reviews (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id       INTEGER NOT NULL REFERENCES offices(id),
+  author_area     TEXT,               -- 예: 마곡동 손님
+  property_type   TEXT NOT NULL,      -- 아파트 / 오피스텔 / 빌라 / 상가·사무실 / 토지
+  deal_type       TEXT NOT NULL,      -- 매매 / 전세 / 월세
+  building_name   TEXT,
+  contract_month  TEXT NOT NULL,      -- YYYY-MM (계약 후 1년 안에만 작성)
+  score_accuracy  INTEGER NOT NULL CHECK (score_accuracy BETWEEN 1 AND 5),
+  score_manner    INTEGER NOT NULL CHECK (score_manner BETWEEN 1 AND 5),
+  score_local     INTEGER NOT NULL CHECK (score_local BETWEEN 1 AND 5),
+  body            TEXT NOT NULL,
+  verified_at     TEXT,               -- 거래 확인 시각
+  status          TEXT NOT NULL DEFAULT '확인 대기', -- 확인 대기 / 게시 / 임시 가림 / 대가 의심 / 반려
+  hidden_until    TEXT,               -- 임시조치 종료일 (최대 30일)
+  owner_reply     TEXT,
+  created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_reviews_office ON reviews(office_id, status);
+
+CREATE TABLE IF NOT EXISTS review_reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  review_id   INTEGER NOT NULL REFERENCES reviews(id),
+  reason      TEXT NOT NULL,          -- 욕설 / 개인정보 / 사실과 다름 / 권리침해
+  reporter    TEXT,
+  result      TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 정보 수정·삭제 요청 (사무소 본인)
+CREATE TABLE IF NOT EXISTS office_requests (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id   INTEGER REFERENCES offices(id),
+  kind        TEXT NOT NULL,          -- 수정 / 삭제
+  body        TEXT NOT NULL,
+  contact     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);

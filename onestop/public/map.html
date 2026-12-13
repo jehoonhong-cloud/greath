@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>중개사 지도 · 그레이트에이치</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --muted:#6b6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:12px 16px; display:flex; gap:12px; align-items:center; justify-content:space-between; }
+  header b { color:var(--gold); }
+  .wrap { display:grid; grid-template-columns: 1fr 400px; height:calc(100vh - 52px); }
+  #map { height:100%; }
+  aside { overflow:auto; border-left:1px solid var(--line); background:#fff; }
+  .tools { position:sticky; top:0; background:#fff; padding:12px; border-bottom:1px solid var(--line); display:flex; gap:8px; z-index:2; }
+  input { flex:1; font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; }
+  button { font:inherit; padding:8px 12px; border:0; border-radius:8px; background:var(--navy); color:#fff; cursor:pointer; white-space:nowrap; }
+  button.ghost { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  h3 { font-size:13px; color:var(--muted); margin:14px 12px 6px; font-weight:600; }
+  .item { padding:12px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .item:hover, .item.on { background:#faf8f2; }
+  .item .name { font-weight:600; }
+  .item .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .adbox { margin:0 12px; border:1px solid var(--gold); border-radius:10px; overflow:hidden; }
+  .adbox .item:last-child { border-bottom:0; }
+  .badge { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-left:6px; vertical-align:2px; }
+  .badge.ad { background:var(--gold); color:var(--navy); }
+  .badge.aff { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  .tag { display:inline-block; font-size:12px; background:#eef0f5; color:var(--navy); border-radius:12px; padding:2px 8px; margin:4px 4px 0 0; }
+  .tag.rv { background:#f3ecdc; }
+  .pin-ad { background:var(--gold); color:var(--navy); font-size:11px; font-weight:800; border:2px solid var(--navy); border-radius:12px; padding:2px 7px; white-space:nowrap; box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  #detail { padding:14px; }
+  #detail .back { margin-bottom:10px; }
+  #detail dl { display:grid; grid-template-columns:92px 1fr; gap:6px 8px; font-size:14px; margin:12px 0; }
+  #detail dt { color:var(--muted); }
+  .scores { display:flex; gap:8px; margin:10px 0; }
+  .scores div { flex:1; background:var(--bg); border-radius:8px; padding:8px; text-align:center; font-size:12px; color:var(--muted); }
+  .scores b { display:block; font-size:18px; color:var(--navy); }
+  .review { border-top:1px solid var(--line); padding:10px 0; font-size:14px; }
+  .review .meta { font-size:12px; color:var(--muted); }
+  .review .reply { background:var(--bg); border-radius:8px; padding:8px; margin-top:6px; font-size:13px; }
+  .note { font-size:12px; color:var(--muted); line-height:1.5; }
+  .foot { padding:12px; }
+  .empty { padding:12px; color:var(--muted); font-size:14px; }
+  .warn { background:#fff4e5; color:#8a5300; padding:8px; border-radius:8px; font-size:13px; }
+  @media (max-width: 800px) {
+    .wrap { grid-template-columns:1fr; grid-template-rows: 45vh 1fr; }
+    aside { border-left:0; border-top:1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header><div><b>그레이트에이치</b> 중개사 지도</div><div class="note" style="color:#cfd6e4">서울 강서구</div></header>
+<div class="wrap">
+  <div id="map"></div>
+  <aside>
+    <div class="tools">
+      <input id="q" placeholder="사무소 이름이나 동 (예: 마곡동)" oninput="render()">
+      <button class="ghost" onclick="locate()" title="위치는 이 기기 안에서만 써요">내 위치</button>
+    </div>
+    <div id="listView">
+      <div id="adWrap"></div>
+      <h3 id="listTitle">지도 가운데에서 가까운 순</h3>
+      <div id="list"></div>
+      <div class="foot note" id="disclosure"></div>
+    </div>
+    <div id="detail" hidden></div>
+  </aside>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null;
+
+const map = L.map('map', { zoomControl: true }).setView([center.lat, center.lon], 15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+map.on('moveend', () => { const c = map.getCenter(); center = { lat: c.lat, lon: c.lng }; render(); });
+
+function dist(a, b) {
+  const R = 6371000, r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const distText = (m) => m == null ? '' : m < 1000 ? `${Math.round(m / 10) * 10}m` : `${(m / 1000).toFixed(1)}km`;
+
+function tagsHtml(o) {
+  const self = o.self_tags.map((t) => `<span class="tag" title="사장님이 직접 고른 분야">사무소 소개: ${esc(t)}</span>`).join('');
+  const rv = o.reviews.fields.slice(0, 2).map((f) => `<span class="tag rv" title="거래 확인된 후기 기준">후기 기준: ${esc(f.label)} ${f.count}건</span>`).join('');
+  return self + rv;
+}
+function badges(o) {
+  return (o.ad ? '<span class="badge ad">광고</span>' : '') + (o.affiliate ? '<span class="badge aff">그레이트에이치 관계사</span>' : '');
+}
+function itemHtml(o) {
+  const rv = o.reviews.count ? `거래 확인 후기 ${o.reviews.count}건` : '후기 없음';
+  return `<div class="item${selected === o.id ? ' on' : ''}" onclick="openDetail(${o.id})">
+    <div class="name">${esc(o.name)}${badges(o)}</div>
+    <div class="sub">${distText(o.d)} · ${esc(o.dong)} · ${rv}</div>
+    <div>${tagsHtml(o)}</div></div>`;
+}
+
+function render() {
+  const q = $('q').value.trim();
+  const shown = offices
+    .filter((o) => !q || o.name.includes(q) || (o.dong || '').includes(q) || (o.addr || '').includes(q))
+    .map((o) => ({ ...o, d: o.lat != null ? dist(center, o) : null }));
+  const byD = (a, b) => (a.d ?? 1e12) - (b.d ?? 1e12);
+  // 광고 칸: 가까운 광고 최대 2곳 (목록 순서와 따로)
+  const ads = shown.filter((o) => o.ad).sort(byD).slice(0, 2);
+  $('adWrap').innerHTML = ads.length ? `<h3>광고</h3><div class="adbox">${ads.map(itemHtml).join('')}</div>` : '';
+  const list = shown.sort(byD);
+  $('listTitle').textContent = `지도 가운데에서 가까운 순 · ${list.length}곳`;
+  $('list').innerHTML = list.slice(0, 80).map(itemHtml).join('') || '<div class="empty">조건에 맞는 사무소가 없어요</div>';
+}
+
+function drawMarkers() {
+  for (const o of offices) {
+    if (o.lat == null) continue;
+    const m = o.ad
+      ? L.marker([o.lat, o.lon], { icon: L.divIcon({ className: '', html: `<div class="pin-ad">광고 · ${esc(o.name.replace(/공인중개사사무소|부동산중개/g, '').slice(0, 8))}</div>`, iconSize: null }), zIndexOffset: 1000 })
+      : L.circleMarker([o.lat, o.lon], { radius: 6, color: '#13213c', weight: 1, fillColor: '#8a93a6', fillOpacity: 0.9 });
+    m.on('click', () => openDetail(o.id));
+    m.addTo(map);
+    markers.set(o.id, m);
+  }
+}
+
+async function openDetail(id) {
+  const o = offices.find((x) => x.id === id);
+  if (!o) return;
+  selected = id;
+  if (o.lat != null) map.panTo([o.lat, o.lon]);
+  const s = o.reviews.scores;
+  const prof = o.profile;
+  $('listView').hidden = true;
+  $('detail').hidden = false;
+  document.querySelector('aside').scrollTop = 0;
+  $('detail').innerHTML = `
+    <button class="ghost back" onclick="closeDetail()">← 목록</button>
+    <h2 style="margin:4px 0">${esc(o.name)}${badges(o)}</h2>
+    ${prof && prof.photo_url ? `<img src="${esc(prof.photo_url)}" alt="" style="width:100%;border-radius:10px;margin:8px 0">` : ''}
+    ${prof && prof.intro ? `<p style="font-size:14px;line-height:1.6">${esc(prof.intro)}</p>` : ''}
+    <div>${tagsHtml(o)}</div>
+    <dl>
+      <dt>대표 공인중개사</dt><dd>${esc(o.ceo)}</dd>
+      <dt>등록번호</dt><dd>${esc(o.reg_no)}</dd>
+      <dt>주소</dt><dd>${esc(o.addr)}</dd>
+      <dt>전화</dt><dd>${o.tel ? `<a href="tel:${esc(o.tel)}">${esc(o.tel)}</a>` : '공공데이터에 없음'}</dd>
+      ${prof && prof.hours ? `<dt>영업시간</dt><dd>${esc(prof.hours)}</dd>` : ''}
+    </dl>
+    ${o.reviews.paid_suspect ? '<div class="warn">이 사무소에는 대가를 받고 쓴 것으로 의심되는 후기가 있었어요.</div>' : ''}
+    <h3 style="margin:16px 0 4px">거래 확인 후기 ${o.reviews.count}건</h3>
+    ${o.reviews.count ? `<div class="scores">
+      <div><b>${s.accuracy}</b>설명이 정확했어요</div><div><b>${s.manner}</b>응대가 친절했어요</div><div><b>${s.local}</b>동네·건물을 잘 알아요</div></div>` : ''}
+    <div id="reviews" class="note">불러오는 중…</div>
+    <p class="note" style="margin-top:16px">후기는 계약서로 거래를 확인한 손님만 쓸 수 있어요. 광고 사무소도 같은 규칙이에요.</p>
+    <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>`;
+  const r = await fetch(`/api/map/offices/${id}/reviews`).then((x) => x.json());
+  $('reviews').innerHTML = r.length ? r.map((v) => v.status === '임시 가림'
+    ? `<div class="review"><div class="meta">${esc(v.body)}</div></div>`
+    : `<div class="review"><div class="meta">${esc(v.author_area)} · ${esc(v.property_type)} ${esc(v.deal_type)}${v.building_name ? ' · ' + esc(v.building_name) : ''} · ${esc(v.contract_month)} 계약</div>
+        <div style="margin-top:4px">${esc(v.body)}</div>
+        ${v.owner_reply ? `<div class="reply"><b>사장님 답글</b> ${esc(v.owner_reply)}</div>` : ''}
+        <div class="note" style="margin-top:4px"><a href="#" onclick="report(${v.id});return false">신고</a></div></div>`).join('')
+    : '<div class="empty" style="padding:0">아직 후기가 없어요</div>';
+  render();
+}
+function closeDetail() { selected = null; $('detail').hidden = true; $('listView').hidden = false; render(); }
+
+async function report(id) {
+  const reason = prompt('신고 이유를 적어 주세요 (욕설 / 개인정보 / 사실과 다름 / 권리침해)');
+  if (!reason) return;
+  const r = await fetch(`/api/map/reviews/${id}/report`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason }) });
+  alert(r.ok ? '신고가 접수됐어요. 검토 후 처리할게요.' : '신고를 보내지 못했어요');
+}
+async function requestFix(id) {
+  const body = prompt('어떤 정보가 틀렸는지 적어 주세요. 사무소 본인이 삭제를 원하시면 "삭제"라고 적어 주세요.');
+  if (!body) return;
+  const contact = prompt('답변 받을 연락처 (선택)') || '';
+  const r = await fetch('/api/map/requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ office_id: id, kind: body.includes('삭제') ? '삭제' : '수정', body, contact }) });
+  alert(r.ok ? '요청이 접수됐어요.' : '요청을 보내지 못했어요');
+}
+
+// 현재 위치는 이 기기 안에서만 써요 (서버로 보내지 않음)
+function locate() {
+  if (!navigator.geolocation) return alert('이 기기에서는 위치를 쓸 수 없어요');
+  navigator.geolocation.getCurrentPosition((p) => map.setView([p.coords.latitude, p.coords.longitude], 16), () => alert('위치 권한이 없어요. 동 이름으로 찾아 주세요.'));
+}
+
+(async () => {
+  const r = await fetch('/api/map/offices').then((x) => x.json());
+  if (r.error) { $('list').innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
+  offices = [...r.list];
+  $('disclosure').textContent = r.disclosure;
+  drawMarkers();
+  render();
+})();
+</script>
+</body>
+</html>
