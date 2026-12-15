@@ -63,7 +63,7 @@ export async function handleOfficeAds(req, env, url, who) {
     const b = await req.json().catch(() => ({}));
     const headers = parseHeaderRow(b.text);
     if (!headers.length) return json({ error: '엑셀 첫 줄(칸 이름)을 붙여 넣어 주세요' }, 400);
-    return json({ columns: autoMap(headers) });
+    return json({ columns: autoMap(headers, PROGRAMS.includes(b.program) ? b.program : '') });
   }
   if (p === '/api/office/ad-template' && req.method === 'POST') {
     const { errs, t } = checkTemplate(await req.json().catch(() => ({})));

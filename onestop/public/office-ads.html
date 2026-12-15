@@ -55,7 +55,7 @@ function drawTpl(msg = '', ok = false) {
 }
 function readCols() { document.querySelectorAll('#tpl select[data-i]').forEach((s) => { cols[+s.dataset.i].key = s.value || null; }); }
 async function mapHdr() {
-  try { readCols(); cols = (await api('/api/office/ad-template/map', { text: $('hdr').value })).columns; drawTpl('칸을 맞췄어요. 확인하고 저장해 주세요.', true); }
+  try { readCols(); cols = (await api('/api/office/ad-template/map', { text: $('hdr').value, program: $('prog').value })).columns; drawTpl('칸을 맞췄어요. 확인하고 저장해 주세요.', true); }
   catch (e) { drawTpl(e.message); }
 }
 async function saveTpl() {

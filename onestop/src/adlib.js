@@ -1,6 +1,6 @@
 // 2단계 D: 광고 프로그램별 틀 + 다음날 한 번에 올릴 묶음(CSV). 순수 함수 모음
 // - 우리 표준 칸(STD)을 두고, 사무소가 쓰는 프로그램의 엑셀 첫 줄(칸 이름)을 붙여 넣으면 자동으로 짝을 맞춤
-// - 한방은 권장(필수 아님). 한방 실제 올리기 양식 칸 이름은 아직 확인 전이라 '표준안'으로 시작
+// - 한방은 권장(필수 아님). 기본 틀 = 한방 매물관리 목록(엑셀저장) 칸 순서 (12/15 사장님이 보낸 화면 기준)
 // - 손님 번호·이름·내부 메모는 묶음에 넣지 않음
 import { adFacts, checkRequired } from './lib.js';
 
@@ -9,6 +9,17 @@ export const BATCH_HOUR_KST = 6;
 export const BATCH_KEEP_DAYS = 7;
 export const PROGRAMS = ['한방', '네모', '직방', '다방', '기타'];
 export const RECOMMENDED_PROGRAM = '한방';
+
+const cut = (v, n) => (v === null || v === undefined ? v : String(v).slice(0, n));
+// 한방 매물종류 이름: 화면에서 확인한 것(사무실·상가점포·상업용건물)만 바꾸고, 나머지는 띄어쓰기만 뺌
+const HB_KIND = { '상가 점포': '상가점포', 상가: '상가점포', 오피스: '사무실', '상가 건물': '상업용건물', '오피스텔(주거)': '오피스텔', '오피스텔(업무)': '오피스텔' };
+export const hanbangKind = (k) => (k ? HB_KIND[k] || String(k).replace(/\s+/g, '') : '');
+// 지번주소에서 법정동(동·리·가)과 번지
+export function jibunParts(addr) {
+  const m = String(addr || '').match(/(\S+(?:동|리|가)\d*)\s+(산\s*)?(\d+(?:-\d+)?)(?:\s|$)/);
+  return m ? { dong: m[1], bunji: (m[2] ? '산' : '') + m[3] } : { dong: '', bunji: '' };
+}
+const floorTotal = (p) => (p.floor || p.grnd_flr_cnt ? `${p.floor ?? ''}/${p.grnd_flr_cnt ?? ''}` : '');
 
 // 표준 칸: key, 이름, 매물에서 값 꺼내기, 비슷한 이름들(자동 짝 맞추기용)
 export const STD = [
@@ -34,9 +45,27 @@ export const STD = [
   { key: 'use_apr_day', label: '사용승인일', get: (p) => p.use_apr_day, syn: ['준공일', '사용승인', '준공년도', '사용승인일자'] },
   { key: 'move_in', label: '입주가능일', get: (p) => p.move_in, syn: ['입주일', '입주', '입주가능'] },
   { key: 'main_purps', label: '주용도', get: (p) => p.main_purps, syn: ['건축물용도', '용도'] },
-  { key: 'ad_desc', label: '매물설명', get: (p) => p.ad_desc, syn: ['설명', '상세설명', '특징', '매물특징'] },
+  { key: 'ad_desc', label: '매물설명', get: (p) => cut(p.ad_desc, 1000), syn: ['설명', '상세설명', '특징'] },
+  // ---- 한방 목록 칸 (12/15 화면) ----
+  { key: 'hb_status', label: '상태(정상)', get: () => '정상', syn: [], exact: true },
+  { key: 'hb_kind', label: '매물종류(한방식)', get: (p) => hanbangKind(p.unit_purps || p.main_purps), syn: [] },
+  { key: 'bjd_nm', label: '법정동', get: (p) => jibunParts(p.jibun_addr).dong, syn: ['법정동행정동', '읍면동'] },
+  { key: 'bunji', label: '번지', get: (p) => jibunParts(p.jibun_addr).bunji, syn: ['지번번호', '본번부번'] },
+  { key: 'floor_total', label: '층(해당/전체)', get: (p) => floorTotal(p), syn: ['층총층'] },
+  { key: 'sale_price', label: '매매가(만원)', get: (p) => (p.deal_type === '매매' ? p.price : 0), syn: [], exact: true },
+  { key: 'deposit', label: '보증금(만원)', get: (p) => (p.deal_type && p.deal_type !== '매매' ? p.price : 0), syn: ['현보증금'], exact: true },
+  { key: 'rent_or_0', label: '월/연세(만원)', get: (p) => p.monthly_rent ?? 0, syn: ['월세금', '현월세금', '월연세'], exact: true },
+  { key: 'ad_feature', label: '매물특징(40자)', get: (p) => cut(String(p.ad_desc || '').split(/\r?\n/)[0], 40), syn: ['주요내용', '한줄특징'] },
+  { key: 'ref_memo', label: '원스톱 매물번호(비공개메모 칸)', get: (p) => (p.id ? `원스톱 매물 ${p.id}` : ''), syn: ['비공개메모'] },
 ];
 export const STD_KEYS = STD.map((c) => c.key);
+
+// 한방 목록 칸 순서 그대로 (공개·면적1·면적3·융자금은 중개사가 확인해 채움 → 빈 칸)
+export const HANBANG_COLS = Object.freeze([
+  ['공개', null], ['상태', 'hb_status'], ['매물종류', 'hb_kind'], ['구분', 'deal_type'], ['면적1', null], ['면적2', 'excl_area'], ['면적3', null],
+  ['법정동', 'bjd_nm'], ['번지', 'bunji'], ['건물명', 'bld_nm'], ['동', 'dong_nm'], ['호', 'ho_nm'], ['층', 'floor_total'],
+  ['매매가', 'sale_price'], ['보증금', 'deposit'], ['월/연세', 'rent_or_0'], ['융자금', null], ['매물특징', 'ad_feature'], ['매물설명', 'ad_desc'], ['비공개메모', 'ref_memo'],
+].map(([header, key]) => Object.freeze({ header, key })));
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[\s·/_\-.:]/g, '').replace(/(만원|㎡|m2|원)$/g, '');
 
@@ -48,10 +77,14 @@ export function parseHeaderRow(text) {
 }
 
 // 칸 이름 → 표준 칸 (같은 이름 먼저, 그다음 비슷한 이름). 못 맞추면 null(빈 칸으로 나감)
-export function autoMap(headers) {
+export function autoMap(headers, program = '') {
   const used = new Set();
   return headers.map((h) => {
     const n = norm(h);
+    if (program === '한방') {
+      const hb = HANBANG_COLS.find((c) => norm(c.header) === n);
+      if (hb) { if (hb.key && !used.has(hb.key)) { used.add(hb.key); return { header: h, key: hb.key }; } if (!hb.key) return { header: h, key: null }; }
+    }
     const hit = STD.find((c) => !used.has(c.key) && (norm(c.label) === n || c.syn.some((s) => norm(s) === n)))
       || STD.find((c) => !used.has(c.key) && !c.exact && n.length >= 2 && [c.label, ...c.syn].some((s) => norm(s).length >= 2 && (n.includes(norm(s)) || norm(s).includes(n))));
     if (hit) used.add(hit.key);
@@ -71,7 +104,7 @@ export function checkTemplate(b) {
   if (dup.length) errs.push(`같은 항목이 두 칸에 있어요: ${[...new Set(dup)].map((k) => STD.find((c) => c.key === k).label).join(', ')}`);
   return { errs, t: { program, columns: out } };
 }
-export const standardTemplate = () => ({ program: RECOMMENDED_PROGRAM, standard: true, columns: STD.map((c) => ({ header: c.label, key: c.key })) });
+export const standardTemplate = () => ({ program: RECOMMENDED_PROGRAM, standard: true, columns: HANBANG_COLS.map((c) => ({ ...c })) });
 
 // CSV 한 칸: 엑셀 수식으로 읽히는 값 막기(= + - @ 탭으로 시작하면 ' 붙임), 따옴표 처리
 export function csvCell(v) {

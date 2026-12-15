@@ -37,7 +37,7 @@ assert.equal(db(`SELECT COUNT(*) AS n FROM members WHERE status = '거절' AND f
 // 칸 틀: 처음엔 한방 표준안
 let t = (await call('/api/office/ad-template', { token: ta })).j;
 assert.equal(t.template.program, '한방'); assert.equal(t.template.standard, true); assert.equal(t.recommended, '한방');
-assert.ok(t.template.columns.some((c) => c.key === 'direction') && !t.std.some((s) => /전화|연락|이름|메모/.test(s.label))); ok('처음엔 한방 표준안, 손님 연락처·메모 칸은 없음');
+assert.deepEqual(t.template.columns.slice(0, 4).map((c) => c.header), ['공개', '상태', '매물종류', '구분']); assert.ok(!t.std.some((s) => /전화|연락|이름|내부/.test(s.label))); ok('처음엔 한방 목록 칸 순서, 손님 연락처·내부 메모 칸은 없음');
 
 // 다른 프로그램: 엑셀 첫 줄을 붙여 넣으면 칸 맞춤
 const hdr = '﻿거래구분\t매물종류\t도로명주소\t동\t호\t층\t전용면적\t매매가\t방향\t단지명\t우리메모';
