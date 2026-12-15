@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 비서에게 맡기기 · 그레이트에이치</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; } header b { color:var(--gold); }
+  main { max-width:560px; margin:20px auto; padding:0 16px 40px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:14px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  label { display:block; font-size:14px; margin:12px 0 4px; }
+  input, select, textarea { font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; background:#fff; }
+  textarea { min-height:70px; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .seg { display:flex; gap:8px; } .seg button { flex:1; background:#fff; color:var(--navy); border:1px solid var(--navy); margin-top:0; }
+  .seg button.on { background:var(--navy); color:#fff; }
+  button { font:inherit; padding:12px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; width:100%; margin-top:16px; cursor:pointer; }
+  button.small { width:auto; padding:8px 12px; margin-top:6px; font-size:14px; }
+  button:disabled { opacity:.5; }
+  .q { display:inline-block; width:20px; height:20px; border-radius:50%; border:1px solid #999; color:#666; font-size:12px; text-align:center; line-height:20px; cursor:pointer; margin-left:4px; }
+  .help { background:#f3efe4; border-radius:8px; padding:10px; font-size:13px; line-height:1.6; margin-top:6px; }
+  .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); font-size:14px; margin-top:10px; } .ok { color:#1b6b3a; font-size:14px; }
+  .office { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); font-size:14px; }
+  .office input { width:auto; margin-top:3px; } .office small { color:#666; display:block; }
+  .chk { display:flex; gap:8px; align-items:flex-start; font-size:14px; margin-top:14px; } .chk input { width:auto; margin-top:3px; }
+  .slot { display:flex; gap:8px; margin-top:6px; }
+</style>
+</head>
+<body>
+<header><b>AI 비서</b>에게 맡기기</header>
+<main>
+  <section id="closed" hidden><p>지금은 의뢰를 받지 않아요.</p></section>
+  <div id="app" hidden>
+  <section>
+    <p class="note" id="aiNotice"></p>
+    <p class="note">한 번만 적으면 고르신 가입 중개사무소에 조건이 전달되고, 답은 문자로 받은 링크에서 보실 수 있어요. 손님은 무료예요.</p>
+  </section>
+
+  <section>
+    <h2>1. 무엇을 맡기시나요</h2>
+    <div class="seg" id="kindSeg"></div>
+    <label>동 <span class="q" data-f="area">?</span></label>
+    <div class="row"><select id="gu"></select><select id="dong"></select></div>
+    <div class="help" id="h-area" hidden></div>
+    <label>물건 종류 <span class="q" data-f="property_type">?</span></label><select id="ptype"></select>
+    <div class="help" id="h-property_type" hidden></div>
+    <label>거래 <span class="q" data-f="deal_type">?</span></label><select id="dtype"></select>
+    <div class="help" id="h-deal_type" hidden></div>
+    <label><span id="priceLabel">금액</span> (만원) <span class="q" data-f="price">?</span></label>
+    <div class="row"><input id="pmin" type="number" inputmode="numeric" placeholder="최소"><input id="pmax" type="number" inputmode="numeric" placeholder="최대"></div>
+    <div id="monthlyBox" hidden><label>월세 (만원, 최대)</label><input id="mmax" type="number" inputmode="numeric"></div>
+    <div class="help" id="h-price" hidden></div>
+    <label>전용면적 (㎡) <span class="q" data-f="area_m2">?</span></label>
+    <div class="row"><input id="amin" type="number" inputmode="decimal" placeholder="최소"><input id="amax" type="number" inputmode="decimal" placeholder="최대"></div>
+    <div class="help" id="h-area_m2" hidden></div>
+    <label>입주·비워 줄 때 <span class="q" data-f="move_in">?</span></label><select id="movein"></select>
+    <div class="help" id="h-move_in" hidden></div>
+    <div id="addrBox" hidden>
+      <label>물건 주소 <span class="q" data-f="addr">?</span></label><input id="addr" type="text" placeholder="예: 서울 강서구 마곡동 000-0 0동 000호">
+      <div class="help" id="h-addr" hidden></div>
+    </div>
+    <label>사무소에 전할 말 (300자) <span class="q" data-f="memo">?</span></label><textarea id="memo" maxlength="300"></textarea>
+    <div class="help" id="h-memo" hidden></div>
+  </section>
+
+  <section>
+    <h2>2. 방문하기 좋은 시간 <span class="q" data-f="slots">?</span></h2>
+    <div class="help" id="h-slots" hidden></div>
+    <div id="slots"></div>
+    <button class="small" onclick="addSlot()">시간 더하기</button>
+  </section>
+
+  <section>
+    <h2>3. 사무소 고르기 (3곳까지) <span class="q" data-f="offices">?</span></h2>
+    <div class="help" id="h-offices" hidden></div>
+    <div id="offices" class="note">동을 고르면 가까운 순으로 보여요.</div>
+  </section>
+
+  <section>
+    <h2>4. 휴대폰 인증</h2>
+    <label for="phone">휴대폰 번호</label><input id="phone" type="tel" placeholder="010-0000-0000">
+    <button class="small" id="sendCode" onclick="sendCode()">인증번호 받기</button>
+    <div id="codeBox" hidden>
+      <label for="code">인증번호 6자리</label><input id="code" type="text" inputmode="numeric" maxlength="6">
+      <button class="small" onclick="verify()">확인</button>
+    </div>
+    <div class="note" id="mockNote" hidden>시험 중이라 실제 문자는 가지 않아요.</div>
+    <div class="ok" id="verified" hidden>인증됐어요.</div>
+  </section>
+
+  <section>
+    <h2>5. 동의</h2>
+    <label class="chk"><input id="consent" type="checkbox"><span id="consentText"></span></label>
+    <button id="submit" onclick="submitReq()">맡기기</button>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section>
+    <h2>궁금한 점 물어보기</h2>
+    <p class="note">양식 채우는 법만 답해요. 가격·조건은 정해 드리지 않아요.</p>
+    <input id="askQ" type="text" maxlength="200" placeholder="예: 전용면적이 뭐예요?">
+    <button class="small" onclick="ask()">물어보기</button>
+    <div class="help" id="askA" hidden></div>
+  </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let meta, kind = '찾기', phoneToken = null;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || '잠시 뒤 다시 해 주세요');
+  return j;
+}
+const opts = (el, list) => { el.innerHTML = list.map((x) => `<option>${esc(x)}</option>`).join(''); };
+function setKind(k) {
+  kind = k;
+  [...$('kindSeg').children].forEach((b) => b.classList.toggle('on', b.textContent === k));
+  $('addrBox').hidden = k !== '내놓기';
+  $('priceLabel').textContent = k === '내놓기' ? '원하시는 금액' : '예산';
+}
+function addSlot() {
+  if ($('slots').children.length >= meta.max_offices) return;
+  const d = new Date(Date.now() + 9 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+  const max = new Date(Date.now() + 9 * 3600e3 + 30 * 86400e3).toISOString().slice(0, 10);
+  $('slots').insertAdjacentHTML('beforeend', `<div class="slot"><input type="date" min="${d}" max="${max}" value="${d}"><input type="time" value="14:00" step="1800"></div>`);
+}
+async function loadOffices() {
+  const list = await api(`/api/req/offices?gu=${encodeURIComponent($('gu').value)}&dong=${encodeURIComponent($('dong').value)}`);
+  $('offices').innerHTML = list.length ? list.map((o) => `<label class="office"><input type="checkbox" value="${o.id}">
+    <span><b>${esc(o.name)}</b><small>${esc(o.addr || '')}${o.dist_m != null ? ` · 약 ${o.dist_m < 1000 ? o.dist_m + 'm' : (o.dist_m / 1000).toFixed(1) + 'km'}` : ''}</small></span></label>`).join('')
+    : '이 구에는 아직 가입한 사무소가 없어요.';
+  $('offices').querySelectorAll('input').forEach((c) => c.onchange = () => {
+    if ($('offices').querySelectorAll('input:checked').length > meta.max_offices) { c.checked = false; alert(`${meta.max_offices}곳까지 고를 수 있어요`); }
+  });
+}
+async function loadDongs() { opts($('dong'), await api(`/api/req/areas?gu=${encodeURIComponent($('gu').value)}`)); await loadOffices(); }
+document.addEventListener('click', async (e) => {
+  const f = e.target.dataset && e.target.dataset.f; if (!f) return;
+  const box = $('h-' + f); box.hidden = !box.hidden; box.textContent = meta.help[f] || '';
+});
+async function ask() {
+  const q = $('askQ').value.trim(); if (!q) return;
+  try { const a = await api('/api/req/help', { field: '', question: q }); $('askA').hidden = false; $('askA').textContent = a.answer; }
+  catch (e) { $('askA').hidden = false; $('askA').textContent = e.message; }
+}
+async function sendCode() {
+  $('err').textContent = '';
+  try { const r = await api('/api/req/phone/start', { phone: $('phone').value }); $('codeBox').hidden = false; $('mockNote').hidden = !r.sms_mock; }
+  catch (e) { $('err').textContent = e.message; }
+}
+async function verify() {
+  try { phoneToken = (await api('/api/req/phone/verify', { phone: $('phone').value, code: $('code').value })).phone_token;
+    $('verified').hidden = false; $('codeBox').hidden = true; $('sendCode').disabled = true; $('phone').readOnly = true; }
+  catch (e) { $('err').textContent = e.message; }
+}
+async function submitReq() {
+  $('err').textContent = '';
+  const v = (id) => $(id).value;
+  const body = {
+    kind, gu: v('gu'), dong: v('dong'), property_type: v('ptype'), deal_type: v('dtype'),
+    price_min: v('pmin'), price_max: v('pmax'), monthly_max: v('dtype') === '월세' ? v('mmax') : '', area_min: v('amin'), area_max: v('amax'),
+    move_in: v('movein'), memo: v('memo'), addr: kind === '내놓기' ? v('addr') : '',
+    slots: [...$('slots').children].map((d) => ({ date: d.children[0].value, time: d.children[1].value })),
+    offices: [...$('offices').querySelectorAll('input:checked')].map((c) => Number(c.value)),
+    consent: $('consent').checked, phone: v('phone'), phone_token: phoneToken,
+  };
+  if (!phoneToken) { $('err').textContent = '휴대폰 인증을 먼저 해 주세요'; return; }
+  $('submit').disabled = true;
+  try { const r = await api('/api/req', body); location.href = r.result_url; }
+  catch (e) { $('err').textContent = e.message; $('submit').disabled = false; }
+}
+(async () => {
+  try { meta = await api('/api/req/meta'); } catch { $('closed').hidden = false; return; }
+  $('app').hidden = false;
+  $('aiNotice').textContent = meta.ai_notice;
+  $('consentText').textContent = '개인정보 수집·이용에 동의해요. ' + meta.consent_text;
+  $('kindSeg').innerHTML = meta.kinds.map((k) => `<button onclick="setKind('${esc(k)}')">${esc(k)}</button>`).join('');
+  setKind('찾기');
+  opts($('gu'), meta.gus); opts($('ptype'), meta.property_types); opts($('dtype'), meta.deal_types); opts($('movein'), meta.move_in);
+  $('dtype').onchange = () => { $('monthlyBox').hidden = $('dtype').value !== '월세'; };
+  $('gu').onchange = loadDongs; $('dong').onchange = loadOffices;
+  addSlot();
+  await loadDongs();
+})();
+</script>
+</body>
+</html>

@@ -18,8 +18,9 @@ npx wrangler d1 execute greath-onestop --local --persist-to "$STATE" --json --co
 npx wrangler d1 execute greath-onestop --local --persist-to "$STATE" --command="DELETE FROM properties; DELETE FROM customers;" >/dev/null
 
 # 2) 서버 띄우고 끝까지 시험
-npx wrangler dev --local --port $PORT --persist-to "$STATE" --var ADMIN_TOKEN:testadmin --var MEMBERS_ON:on >"$STATE/dev.log" 2>&1 &
+npx wrangler dev --local --port $PORT --persist-to "$STATE" --var ADMIN_TOKEN:testadmin --var MEMBERS_ON:on --var REQUESTS_ON:on --var SMS_MODE:mock --var DATA_KEY:"$(openssl rand -base64 32)" >"$STATE/dev.log" 2>&1 &
 DEV=$!
 trap 'kill $DEV 2>/dev/null' EXIT
 for i in $(seq 1 40); do curl -s "http://localhost:$PORT/api/map/offices" >/dev/null 2>&1 && break; sleep 0.5; done
 node test/e2e-members.mjs "http://localhost:$PORT"
+node test/e2e-requests.mjs "http://localhost:$PORT" "$STATE"

@@ -207,3 +207,92 @@ CREATE TABLE IF NOT EXISTS member_sessions (
   expires_at  TEXT NOT NULL,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- ===== 손님 의뢰 (2번 작업). REQUESTS_ON=on 일 때만 쓰임 =====
+-- 조건 칸만 평문. 휴대폰 번호·물건 주소는 request_private 에 암호화(DATA_KEY)해서 따로
+CREATE TABLE IF NOT EXISTS requests (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind          TEXT NOT NULL,              -- 내놓기 / 찾기
+  gu            TEXT NOT NULL,
+  dong          TEXT NOT NULL,
+  property_type TEXT NOT NULL,
+  deal_type     TEXT NOT NULL,
+  price_min     INTEGER, price_max INTEGER, monthly_max INTEGER,  -- 만원
+  area_min      REAL, area_max REAL,                             -- ㎡
+  move_in       TEXT,
+  memo          TEXT,                       -- 손님 글 그대로 (연락처·상세주소는 막음, AI에 안 보냄)
+  slots         TEXT NOT NULL DEFAULT '[]', -- 방문 가능 시간 JSON (최대 3개)
+  status        TEXT NOT NULL DEFAULT '접수', -- 접수 / 만남 확정 / 만료 / 취소
+  phone_hash    TEXT NOT NULL,
+  result_hash   TEXT NOT NULL UNIQUE,       -- 일회용 결과 링크(해시만 저장)
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  expires_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_requests_status ON requests(status, expires_at);
+CREATE INDEX IF NOT EXISTS ix_requests_phone ON requests(phone_hash, status);
+
+CREATE TABLE IF NOT EXISTS request_private (
+  request_id INTEGER PRIMARY KEY,
+  phone_enc  TEXT NOT NULL,
+  addr_enc   TEXT
+);
+
+-- 동의 기록: 손님 수집·이용 / (3번) 연락처 전달 / (4번) 고객 DB·광고 준비
+CREATE TABLE IF NOT EXISTS consents (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  subject    TEXT NOT NULL,                -- 손님 / 중개사
+  request_id INTEGER,
+  office_id  INTEGER,
+  kind       TEXT NOT NULL,
+  version    TEXT NOT NULL,
+  at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_consents_req ON consents(request_id);
+
+-- 의뢰 → 사무소 전달 (3번 작업에서 전달·수락·약속)
+CREATE TABLE IF NOT EXISTS deliveries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id  INTEGER NOT NULL,
+  office_id   INTEGER NOT NULL,
+  status      TEXT NOT NULL DEFAULT '전달 전', -- 전달 전 / 전달 / 수락 / 거절 / 만료 / 선택됨 / 안 고름
+  sent_at     TEXT, answered_at TEXT,
+  slot        TEXT,                          -- 사무소가 고른 방문 시간
+  note        TEXT,
+  UNIQUE (request_id, office_id)
+);
+CREATE INDEX IF NOT EXISTS ix_deliveries_office ON deliveries(office_id, status);
+
+CREATE TABLE IF NOT EXISTS phone_codes (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone_hash     TEXT NOT NULL,
+  ip_hash        TEXT,
+  code_hash      TEXT NOT NULL,
+  expires_at     TEXT NOT NULL,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  verified_hash  TEXT,
+  verified_until TEXT,
+  used           INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_phone_codes_phone ON phone_codes(phone_hash, created_at);
+CREATE INDEX IF NOT EXISTS ix_phone_codes_ip ON phone_codes(ip_hash, created_at);
+CREATE INDEX IF NOT EXISTS ix_phone_codes_verified ON phone_codes(verified_hash);
+
+-- 모의 문자함: SMS_MODE=mock 이면 실제로 안 보내고 여기만 (하루 뒤 지움)
+CREATE TABLE IF NOT EXISTS sms_outbox (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  to_masked  TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  kind       TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- AI 도움말 질문 기록 (CHAT_KEEP_DAYS, 기본 7일 뒤 지움). 연락처가 든 질문은 남기지 않음
+CREATE TABLE IF NOT EXISTS help_logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  field      TEXT,
+  question   TEXT,
+  answer     TEXT,
+  source     TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

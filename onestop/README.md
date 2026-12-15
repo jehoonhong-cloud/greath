@@ -47,3 +47,12 @@ npm test
 - 스위치: `MEMBERS_ON=on` 일 때만 가입·로그인·지도 '참여' 표시가 열림. 기본은 꺼짐
 - 운영 DB 반영 순서: 백업 → `migrations/0001_members.sql` → `schema.sql` (기존 고객·매물은 길벗 사무소로 옮김)
 - 시험: `npm test`, `npm run test:e2e` (가짜 예시 사무소·임시 DB로 가입→승인→로그인→데이터 분리 27개 확인, 예전 DB 이전도 확인)
+
+## 손님 의뢰 (2번 작업, 비공개 시험)
+
+- 켜기: `MEMBERS_ON=on` + `REQUESTS_ON=on` + 비밀값 `DATA_KEY`(base64 32바이트, 번호·주소 암호화). 없으면 `/api/req*` 는 닫혀 있음.
+- 화면: `/request.html` (손님 의뢰 양식·휴대폰 인증·동의·도움말), `/r.html?t=…` (일회용 결과 링크, 취소하면 바로 지움).
+- 문자: `SMS_MODE=mock`(기본)이면 실제로 안 보내고 관리자 `/api/admin/req/outbox` 에만 남김. 실제 문자 업체는 가입 뒤에 붙임.
+- AI 도움말: `ANTHROPIC_API_KEY` 없으면 정해진 칸 설명만. 있으면 `AI_MODEL`(기본 claude-haiku-5-5). 가격 질문·연락처는 AI에 안 보냄.
+- 받는 구: `REQ_GU` (기본 강서구). 의뢰는 7일 뒤 15분 cron에서 파기, 도움말 기록은 `CHAT_KEEP_DAYS`(기본 7일).
+- 시험: `npm test`, `npm run test:e2e` (가입·분리 27개 + 의뢰 35개).

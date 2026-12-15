@@ -5,6 +5,7 @@ import {
 } from './lib.js';
 import { handleMapPublic, handleMapAdmin, scheduled } from './map.js';
 import { whoIs, officeInfo, handleMembersPublic, handleMembersAdmin } from './members.js';
+import { handleRequestsPublic, handleRequestsAdmin, purgeExpired } from './requests.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -196,6 +197,9 @@ export default {
       // 중개사 가입 신청·로그인 (MEMBERS_ON=on 일 때만)
       const mp = await handleMembersPublic(req, env, url);
       if (mp) return mp;
+      // 손님 의뢰 (REQUESTS_ON=on 일 때만). 로그인 없이, 휴대폰 인증으로
+      const rp = await handleRequestsPublic(req, env, url);
+      if (rp) return rp;
       who = await whoIs(req, env);
     } catch (e) {
       return json({ error: e.message }, 400);
@@ -208,6 +212,8 @@ export default {
       }
       const ma = await handleMembersAdmin(req, env, url, who);
       if (ma) return ma;
+      const ra = await handleRequestsAdmin(req, env, url, who);
+      if (ra) return ra;
       if (url.pathname.startsWith('/api/map/')) {
         // 지도 관리(목록 갱신·광고·후기)는 관리자만
         if (who.role !== 'admin') return json({ error: '관리자만 쓸 수 있어요' }, 403);
@@ -262,5 +268,7 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(scheduled(event, env));
+    // 7일 지난 손님 의뢰 파기 (표가 아직 없으면 건너뜀)
+    if (event.cron !== '0 18 * * *') ctx.waitUntil(purgeExpired(env).catch(() => 0));
   },
 };

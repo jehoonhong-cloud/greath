@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/lib.test.js && node test/maplib.test.js && node test/members.test.js",
+    "test": "node test/lib.test.js && node test/maplib.test.js && node test/members.test.js && node test/requests.test.js",
     "test:e2e": "sh test/e2e-members.sh",
     "db:local": "wrangler d1 execute greath-onestop --local --file=schema.sql",
     "dev": "wrangler dev --local --port 8787",
