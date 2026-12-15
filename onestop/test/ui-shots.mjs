@@ -38,6 +38,7 @@ async function shot(name, path, setup) {
 await shot('0-login', '/login.html', `localStorage.setItem('onestop_token', ${JSON.stringify(TOKEN)})`);
 await shot('1-office-form', '/office-form.html');
 await shot('2-office-requests', '/office-requests.html');
+await shot('4-office-ads', '/office-ads.html');
 // 손님 화면: 내놓기·아파트, 사무소 두 곳 고른 상태
 await shot('3-request', '/request.html', `(async () => {
   [...document.querySelectorAll('#kindSeg button')].find((b) => b.textContent === '내놓기').click();

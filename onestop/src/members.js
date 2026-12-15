@@ -1,10 +1,19 @@
 // 중개사 회원: 가입 신청(서류 사진) → 관리자 승인 → 로그인. 사무소별로 고객·매물 데이터를 나눔.
 // 1단계 비공개 시험용. MEMBERS_ON=on 일 때만 가입·로그인이 열림.
 
+import { FREE_MONTHS_DEFAULT, freeUntil } from './adlib.js';
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
 export const membersOn = (env) => env.MEMBERS_ON === 'on';
+
+// 중개사 무료 기간: 승인일부터 BROKER_FREE_MONTHS개월 (기본 2). 사무소별 시작·끝을 DB에 저장
+export function freeRange(env, decision, now = new Date()) {
+  if (decision !== '승인') return [null, null];
+  const months = Math.min(12, Math.max(0, parseInt(env.BROKER_FREE_MONTHS ?? FREE_MONTHS_DEFAULT, 10) || 0));
+  const from = now.toISOString().slice(0, 19).replace('T', ' ');
+  return [from, freeUntil(from, months)];
+}
 
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -203,7 +212,8 @@ export async function handleMembersAdmin(req, env, url, who) {
     const note = JSON.stringify({ checks: b.checks || {}, note: String(b.note || '').slice(0, 300) });
     // 서류 사진은 승인·거절 뒤 바로 지움 (확인 결과만 남김)
     await env.DB.batch([
-      env.DB.prepare(`UPDATE members SET status = ?, decided_at = datetime('now'), decision_note = ? WHERE id = ?`).bind(b.decision, note, id),
+      env.DB.prepare(`UPDATE members SET status = ?, decided_at = datetime('now'), decision_note = ?, free_from = ?, free_until = ? WHERE id = ?`)
+        .bind(b.decision, note, ...freeRange(env, b.decision), id),
       env.DB.prepare('DELETE FROM member_docs WHERE member_id = ?').bind(id),
     ]);
     return json({ ok: true });

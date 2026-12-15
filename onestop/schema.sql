@@ -187,6 +187,8 @@ CREATE TABLE IF NOT EXISTS members (
   status         TEXT NOT NULL DEFAULT '대기', -- 대기 / 승인 / 거절
   decided_at     TEXT,
   decision_note  TEXT,                 -- 관리자 확인 항목(JSON)
+  free_from      TEXT,                 -- (2단계) 무료 기간 시작 = 승인일
+  free_until     TEXT,                 -- (2단계) 무료 기간 끝 (BROKER_FREE_MONTHS, 기본 2개월)
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ix_members_office ON members(office_id, status);
@@ -330,4 +332,35 @@ CREATE TABLE IF NOT EXISTS fill_log (
   hour    TEXT NOT NULL,
   n       INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (ip_hash, hour)
+);
+
+-- (2단계 D) 사무소별 광고 프로그램 칸 틀. 없으면 한방 표준안
+CREATE TABLE IF NOT EXISTS office_ad_templates (
+  office_id  INTEGER PRIMARY KEY,
+  program    TEXT NOT NULL,             -- 한방 / 네모 / 직방 / 다방 / 기타
+  columns    TEXT NOT NULL,             -- [{header, key}] JSON. key 없으면 빈 칸
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- (2단계 D) 전날 접수 매물 묶음(CSV). 사무소가 받아서 자기 프로그램에 직접 올림. 파일은 7일 뒤 지움
+CREATE TABLE IF NOT EXISTS ad_batches (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id  INTEGER NOT NULL,
+  day        TEXT NOT NULL,             -- 한국 날짜
+  kind       TEXT NOT NULL,             -- 자동 / 바로
+  program    TEXT NOT NULL,
+  count      INTEGER NOT NULL,
+  held       TEXT,                      -- 광고 필수 칸이 빠져 다음으로 미룬 매물 [{id, addr, missing}]
+  csv        TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_ad_batches_office ON ad_batches(office_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ad_batches_auto ON ad_batches(office_id, day) WHERE kind = '자동';
+
+-- (2단계 D) 이미 묶음에 넣은 매물 (두 번 안 넣음)
+CREATE TABLE IF NOT EXISTS ad_sent (
+  office_id   INTEGER NOT NULL,
+  property_id INTEGER NOT NULL,
+  batch_id    INTEGER NOT NULL,
+  PRIMARY KEY (office_id, property_id)
 );

@@ -97,7 +97,7 @@ assert.equal(land.j.answers.jimok.v, '대'); assert.equal(land.j.answers.zoning.
 const ans = { ...fl.j.answers, bld_nm: '마곡시험타워', rooms: 3, baths: 2, options: '에어컨', parking: { v: 999, src: 'bldg' } };
 const extra = Object.fromEntries(extraKeys.map((k, i) => [k, f.extra[i].type === 'yn' ? '예' : `답${i}`]));
 const reqBody = { fill_sig: fl.j.fill_sig, kind: '내놓기', gu: '강서구', dong: '마곡동', property_type: '아파트', deal_type: '매매', price_max: 90000, move_in: '협의',
-  memo: '', addr: '서울 강서구 마곡동 777-7 시험타워 701호', slots, offices: [A, B, G], consent: true, phone, answers: ans, extra };
+  area_min: fl.j.area_m2, area_max: fl.j.area_m2, memo: '', addr: '서울 강서구 마곡동 777-7 시험타워 701호', slots, offices: [A, B, G], consent: true, phone, answers: ans, extra };
 let token = await verify(phone);
 assert.equal((await post('/api/req', { ...reqBody, phone_token: token, answers: { ...ans, rooms: '셋' } })).status, 400); ok('숫자 칸에 글자면 거절');
 assert.equal((await post('/api/req', { ...reqBody, phone_token: token, extra: { ...extra, [extraKeys[2]]: '010-6060-1212' } })).status, 400); ok('추가 질문 답에 연락처 막힘');
@@ -139,6 +139,8 @@ const im = await post(`/api/office/requests/${va.delivery_id}/import`, {}, ta);
 assert.equal(im.status, 200, JSON.stringify(im.j));
 const prop = db(`SELECT rooms, baths, floor, grnd_flr_cnt, bld_nm, direction FROM properties WHERE id = ${im.j.property_id}`)[0];
 assert.deepEqual([prop.rooms, prop.baths, prop.floor, prop.grnd_flr_cnt, prop.bld_nm, prop.direction], [3, 2, '7', 15, '마곡시험타워', null]); ok('가져온 매물에 방·욕실·층·단지 이름이 들어감');
+const prop2 = db(`SELECT unit_purps, excl_area, move_in FROM properties WHERE id = ${im.j.property_id}`)[0];
+assert.deepEqual([prop2.unit_purps, prop2.excl_area, prop2.move_in], ['아파트', fl.j.area_m2, '협의']); ok('종류·전용면적·입주 시기도 들어감');
 const ad = await post(`/api/properties/${im.j.property_id}/ads`, { channels: ['hanbang'] }, ta);
 assert.equal(ad.status, 200); assert.equal(ad.j[0].check_ok, false); ok('방향 비어 있어 한방 광고는 완성 전 표시');
 

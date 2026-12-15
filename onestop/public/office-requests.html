@@ -23,7 +23,7 @@
 </style>
 </head>
 <body>
-<header><span><b>원스톱</b> 받은 손님 의뢰</span><span><a href="/office-form.html" id="formLink" hidden>상담 양식 고치기</a> · <a href="/">매물 정리로</a></span></header>
+<header><span><b>원스톱</b> 받은 손님 의뢰</span><span><a href="/office-form.html" id="formLink" hidden>상담 양식 고치기</a> <a href="/office-ads.html" id="adsLink" hidden>· 광고 묶음</a> · <a href="/">매물 정리로</a></span></header>
 <main>
   <p class="note">손님이 AI 비서로 남긴 의뢰예요. 손님이 사무소를 고르고 연락처 전달에 동의하기 전에는 동네와 조건만 보여요. 가능한 방문 시간을 골라 수락하거나 거절해 주세요.</p>
   <div id="list"><p class="note">불러오는 중…</p></div>
@@ -86,7 +86,7 @@ async function load() {
   } catch (e) { document.getElementById('list').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 load();
-api('/api/me').then((m) => { if (m && m.forms_on) document.getElementById('formLink').hidden = false; }).catch(() => {});
+api('/api/me').then((m) => { if (m && m.forms_on) { document.getElementById('formLink').hidden = false; document.getElementById('adsLink').hidden = false; } }).catch(() => {});
 </script>
 </body>
 </html>

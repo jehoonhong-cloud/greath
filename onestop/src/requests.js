@@ -391,7 +391,8 @@ export async function handleOfficeRequests(req, env, url, who) {
   const im = url.pathname.match(/^\/api\/office\/requests\/(\d+)\/import$/);
   if (im && req.method === 'POST') {
     const d = await env.DB.prepare(
-      `SELECT d.*, r.kind, r.status AS rstatus, r.deal_type, r.price_min, r.price_max, r.monthly_max, r.answers, r.form_ver
+      `SELECT d.*, r.kind, r.status AS rstatus, r.deal_type, r.price_min, r.price_max, r.monthly_max, r.answers, r.form_ver,
+              r.property_type, r.area_min, r.area_max, r.move_in
          FROM deliveries d JOIN requests r ON r.id = d.request_id WHERE d.id = ? AND d.office_id = ?`,
     ).bind(Number(im[1]), who.office_id).first();
     if (!d) return json({ error: '의뢰를 찾을 수 없어요' }, 404);
@@ -410,8 +411,15 @@ export async function handleOfficeRequests(req, env, url, who) {
     const cust = await env.DB.prepare('SELECT id FROM customers WHERE office_id = ? AND phone = ?').bind(who.office_id, phone).first();
     // (2단계) 손님이 적은 종류별 칸도 매물 칸으로 (대장 확인은 원스톱에서 다시)
     const extraCols = d.form_ver ? answersToProperty(JSON.parse(d.answers || '{}'), await unsealAnswers(env, priv.answers_enc)) : {};
-    const cols = ['office_id', 'customer_id', 'road_addr', 'deal_type', 'price', 'monthly_rent', ...Object.keys(extraCols)];
-    const vals = [who.office_id, cust.id, await unseal(env, priv.addr_enc), d.deal_type, d.price_max ?? d.price_min, d.monthly_max, ...Object.values(extraCols)];
+    // 손님이 고른 종류·입주 시기, 면적(대장으로 채워 최소=최대일 때만 전용면적으로)도 함께. 원스톱에서 대장으로 다시 확인
+    const base = {
+      unit_purps: d.property_type || null,
+      excl_area: d.area_min != null && d.area_min === d.area_max ? d.area_min : null,
+      move_in: d.move_in || null,
+    };
+    for (const k of Object.keys(base)) if (base[k] === null || k in extraCols) delete base[k];
+    const cols = ['office_id', 'customer_id', 'road_addr', 'deal_type', 'price', 'monthly_rent', ...Object.keys(base), ...Object.keys(extraCols)];
+    const vals = [who.office_id, cust.id, await unseal(env, priv.addr_enc), d.deal_type, d.price_max ?? d.price_min, d.monthly_max, ...Object.values(base), ...Object.values(extraCols)];
     const res = await env.DB.prepare(
       `INSERT INTO properties (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
     ).bind(...vals).run();

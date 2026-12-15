@@ -7,6 +7,7 @@ import { handleMapPublic, handleMapAdmin, scheduled } from './map.js';
 import { whoIs, officeInfo, handleMembersPublic, handleMembersAdmin } from './members.js';
 import { handleRequestsPublic, handleRequestsAdmin, handleOfficeRequests, handleOfficeForm, purgeExpired, requestsOn } from './requests.js';
 import { formsOn } from './reqforms.js';
+import { handleOfficeAds, runAdBatches } from './adbatch.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -209,7 +210,13 @@ export default {
     try {
       if (url.pathname === '/api/me' && req.method === 'GET') {
         const off = await officeInfo(env, who);
-        return json({ role: who.role, office_id: who.office_id, office_name: off.name || '', requests_on: requestsOn(env), forms_on: formsOn(env) });
+        const fr = who.member_id
+          ? await env.DB.prepare('SELECT free_from, free_until FROM members WHERE id = ?').bind(who.member_id).first().catch(() => null)
+          : null;
+        return json({
+          role: who.role, office_id: who.office_id, office_name: off.name || '', requests_on: requestsOn(env), forms_on: formsOn(env),
+          free_from: fr?.free_from || null, free_until: fr?.free_until || null,
+        });
       }
       const ma = await handleMembersAdmin(req, env, url, who);
       if (ma) return ma;
@@ -219,6 +226,8 @@ export default {
       if (orq) return orq;
       const ofm = await handleOfficeForm(req, env, url, who);
       if (ofm) return ofm;
+      const oad = await handleOfficeAds(req, env, url, who);
+      if (oad) return oad;
       if (url.pathname.startsWith('/api/map/')) {
         // 지도 관리(목록 갱신·광고·후기)는 관리자만
         if (who.role !== 'admin') return json({ error: '관리자만 쓸 수 있어요' }, 403);
@@ -275,5 +284,7 @@ export default {
     ctx.waitUntil(scheduled(event, env));
     // 7일 지난 손님 의뢰 파기 (표가 아직 없으면 건너뜀)
     if (event.cron !== '0 18 * * *') ctx.waitUntil(purgeExpired(env).catch(() => 0));
+    // (2단계 D) 매일 06:00(한국 시각) 전날 접수 매물 광고 묶음. FORMS_ON=on 일 때만
+    if (event.cron !== '0 18 * * *') ctx.waitUntil(runAdBatches(env).catch(() => 0));
   },
 };

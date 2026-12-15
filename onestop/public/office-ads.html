@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>광고 올릴 매물 묶음 · 원스톱</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; justify-content:space-between; } header b { color:var(--gold); } header a { color:#fff; font-size:14px; }
+  main { max-width:680px; margin:20px auto; padding:0 16px 40px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; font-size:14px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  table { width:100%; border-collapse:collapse; } td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; font-size:13px; } th { color:#666; font-weight:400; }
+  textarea, select { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; margin-top:6px; }
+  td select { margin:0; padding:4px; }
+  button { font:inherit; padding:10px 14px; border:0; border-radius:8px; background:var(--navy); color:#fff; margin-top:10px; cursor:pointer; }
+  button.small { padding:6px 10px; font-size:13px; background:#fff; color:var(--navy); border:1px solid var(--navy); margin-top:0; }
+  .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); font-size:14px; margin-top:8px; } .ok { color:#1b6b3a; font-size:14px; margin-top:8px; }
+  .held { color:#8a5a00; font-size:13px; }
+</style>
+</head>
+<body>
+<header><span><b>원스톱</b> 광고 올릴 매물 묶음</span><a href="/office-requests.html">받은 의뢰로</a></header>
+<main>
+  <p class="note">매일 아침 <span id="hour">6</span>시에 전날까지 들어온 매물을 우리 사무소 광고 프로그램 양식에 맞춰 한 파일로 묶어 둬요. 파일을 받아 쓰시는 프로그램에서 한 번에 올리시면 돼요. 광고는 지금처럼 사무소 이름으로 사무소가 직접 올려요.</p>
+  <section id="tpl"><p class="note">불러오는 중…</p></section>
+  <section id="batches"></section>
+</main>
+<script>
+const token = localStorage.getItem('onestop_token') || '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+let d, cols = [];
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = '/login.html'; return; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || '잠시 뒤 다시 해 주세요');
+  return j;
+}
+function drawTpl(msg = '', ok = false) {
+  const t = d.template;
+  const opts = (k) => `<option value="">(비워 둠)</option>` + d.std.map((s) => `<option value="${s.key}" ${s.key === k ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
+  $('tpl').innerHTML = `<h2>우리 사무소 광고 프로그램</h2>
+    <p class="note">${esc(d.recommended)} 프로그램을 권해요. 다른 프로그램을 쓰셔도 돼요. 쓰시는 프로그램의 엑셀 올리기 양식에서 <b>첫 줄(칸 이름)</b>을 복사해 붙여 넣으면 칸을 맞춰 드려요.</p>
+    <select id="prog">${d.programs.map((p) => `<option ${p === t.program ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+    <textarea id="hdr" rows="2" placeholder="예: 거래구분	매물종류	도로명주소	동	호	층	전용면적	가격 …"></textarea>
+    <button class="small" onclick="mapHdr()" style="margin-top:6px">칸 맞추기</button>
+    <p class="note">${t.standard ? '지금은 한방 표준안이에요.' : '저장한 양식이에요.'} 왼쪽은 파일의 칸 이름, 오른쪽은 거기에 넣을 내용이에요.</p>
+    <table><tr><th>파일 칸 이름</th><th>넣을 내용</th></tr>${cols.map((c, i) => `<tr><td>${esc(c.header)}</td><td><select data-i="${i}">${opts(c.key)}</select></td></tr>`).join('')}</table>
+    <button onclick="saveTpl()">이 양식으로 저장</button> <button class="small" onclick="resetTpl()">한방 표준안으로</button>
+    <div class="${ok ? 'ok' : 'err'}">${esc(msg)}</div>`;
+  $('hour').textContent = d.batch_hour;
+}
+function readCols() { document.querySelectorAll('#tpl select[data-i]').forEach((s) => { cols[+s.dataset.i].key = s.value || null; }); }
+async function mapHdr() {
+  try { readCols(); cols = (await api('/api/office/ad-template/map', { text: $('hdr').value })).columns; drawTpl('칸을 맞췄어요. 확인하고 저장해 주세요.', true); }
+  catch (e) { drawTpl(e.message); }
+}
+async function saveTpl() {
+  readCols();
+  try { const j = await api('/api/office/ad-template', { program: $('prog').value, columns: cols }); d.template = j.template; cols = j.template.columns; drawTpl('저장했어요. 다음 묶음부터 이 양식으로 만들어요.', true); }
+  catch (e) { drawTpl(e.message); }
+}
+async function resetTpl() { const j = await api('/api/office/ad-template/reset', {}); d.template = j.template; cols = j.template.columns; drawTpl('한방 표준안으로 돌렸어요.', true); }
+async function drawBatches(msg = '') {
+  const b = await api('/api/office/ad-batches');
+  const rows = b.list.map((x) => `<tr><td>${esc(x.day)} ${x.kind === '바로' ? '(바로)' : ''}</td><td>${x.count}건</td>
+    <td>${x.has_file ? `<button class="small" onclick="down(${x.id}, '${esc(x.day)}')">받기</button>` : '지움'}</td></tr>
+    ${x.held.length ? `<tr><td colspan="3" class="held">빠진 매물 ${x.held.length}건 (채우면 다음 묶음에 들어가요): ${x.held.map((h) => `${esc(h.addr || '#' + h.id)} – ${esc(h.missing.join(', '))}`).join(' / ')}</td></tr>` : ''}`).join('');
+  $('batches').innerHTML = `<h2>묶음 (최근 ${b.keep_days}일)</h2>
+    ${rows ? `<table><tr><th>날짜</th><th>매물</th><th>파일</th></tr>${rows}</table>` : '<p class="note">아직 묶음이 없어요.</p>'}
+    <button onclick="runNow()">지금까지 들어온 매물 바로 묶기</button><div class="ok">${esc(msg)}</div>
+    <p class="note">광고에 꼭 들어가야 하는 칸(방향 등)이 빠진 매물은 묶지 않고, 채우면 다음 묶음에 넣어요. 파일은 ${b.keep_days}일 뒤 지워요.</p>`;
+}
+async function runNow() {
+  try { const r = await api('/api/office/ad-batches/run', {}); drawBatches(r.count ? `${r.count}건을 묶었어요.` : '새로 묶을 매물이 없어요.'); }
+  catch (e) { drawBatches(e.message); }
+}
+async function down(id, day) {
+  const r = await fetch(`/api/office/ad-batches/${id}/csv`, { headers: { authorization: 'Bearer ' + token } });
+  if (!r.ok) { alert((await r.json().catch(() => ({}))).error || '받지 못했어요'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = `onestop-${day}-${id}.csv`; a.click();
+}
+(async () => {
+  try { d = await api('/api/office/ad-template'); cols = d.template.columns.map((c) => ({ ...c })); drawTpl(); await drawBatches(); }
+  catch (e) { $('tpl').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+})();
+</script>
+</body>
+</html>
