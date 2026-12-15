@@ -6,6 +6,9 @@ import {
   KINDS, MOVE_IN, MAX_OFFICES, REQUEST_DAYS, CONSENT_VERSION, CONSENT_TEXT, AI_NOTICE, PRICE_REFUSAL, BLOCKED_INPUT,
   FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, unseal, maskPhone, CONTACT_CONSENT_TEXT, DB_CONSENT_TEXT,
 } from './reqlib.js';
+import { formsOn, prepareAnswers, officeAnswers, sealAnswers, unsealAnswers, handleFormsPublic, handleOfficeForm } from './reqforms.js';
+import { REQ_TYPES, FORMS_GROUPS, answersToProperty } from './forms.js';
+export { handleOfficeForm };
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -104,11 +107,14 @@ export async function handleRequestsPublic(req, env, url) {
 
   if (p === '/api/req/meta' && req.method === 'GET') {
     return json({
-      gus: reqGus(env), kinds: KINDS, property_types: PROPERTY_TYPES, deal_types: DEAL_TYPES, move_in: MOVE_IN,
+      gus: reqGus(env), kinds: KINDS, property_types: formsOn(env) ? REQ_TYPES : PROPERTY_TYPES, deal_types: DEAL_TYPES, move_in: MOVE_IN,
+      forms_on: formsOn(env), ...(formsOn(env) ? { groups: FORMS_GROUPS } : {}),
       max_offices: MAX_OFFICES, request_days: REQUEST_DAYS, consent_version: CONSENT_VERSION, consent_text: CONSENT_TEXT,
       ai_notice: AI_NOTICE, help: FIELD_HELP, sms_mock: (env.SMS_MODE || 'mock') === 'mock',
     });
   }
+  const fp = await handleFormsPublic(req, env, url, async (gu, dong) => (await nearbyMembers(env, gu, dong)).map((o) => o.id));
+  if (fp) return fp;
   if (p === '/api/req/areas' && req.method === 'GET') {
     const gu = url.searchParams.get('gu') || reqGus(env)[0];
     if (!reqGus(env).includes(gu)) return json({ error: '지금은 받지 않는 구예요' }, 400);
@@ -183,10 +189,16 @@ export async function handleRequestsPublic(req, env, url) {
     const b = await req.json();
     const v = await verifiedPhone(env, b.phone_token);
     if (!v || v.phone_hash !== (await phoneHash(env, b.phone))) return json({ error: '휴대폰 인증을 먼저 해 주세요' }, 400);
-    const { errs, r } = checkRequest(b, { gus: reqGus(env) });
+    const { errs, r } = checkRequest(b, { gus: reqGus(env), types: formsOn(env) ? REQ_TYPES : PROPERTY_TYPES });
     if (errs.length) return json({ error: errs.join(' / '), errors: errs }, 400);
     const allowed = new Set((await nearbyMembers(env, r.gu, r.dong)).map((o) => o.id));
     if (r.offices.some((id) => !allowed.has(id))) return json({ error: '고를 수 없는 사무소가 있어요' }, 400);
+    // (2단계) 물건 종류별 양식 답. 광고 필수 칸이 비어도 접수는 됨
+    let fa = null;
+    if (formsOn(env)) {
+      fa = await prepareAnswers(env, r, b);
+      if (fa.errs.length) return json({ error: fa.errs.join(' / '), errors: fa.errs }, 400);
+    }
     // 같은 번호로 진행 중인 의뢰는 3건까지
     const open = await env.DB.prepare(`SELECT COUNT(*) AS n FROM requests WHERE phone_hash = ? AND status = '접수'`).bind(v.phone_hash).first();
     if ((open?.n || 0) >= 3) return json({ error: '진행 중인 의뢰가 3건이에요. 끝난 뒤에 새로 맡겨 주세요' }, 400);
@@ -194,18 +206,23 @@ export async function handleRequestsPublic(req, env, url) {
     const token = randomToken();
     const ins = await env.DB.prepare(
       `INSERT INTO requests (kind, gu, dong, property_type, deal_type, price_min, price_max, monthly_max, area_min, area_max,
-         move_in, memo, slots, phone_hash, result_hash, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`,
+         move_in, memo, slots, phone_hash, result_hash, expires_at, form_ver, answers, missing_ad)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?), ?, ?, ?)`,
     ).bind(r.kind, r.gu, r.dong, r.property_type, r.deal_type, r.price_min, r.price_max, r.monthly_max, r.area_min, r.area_max,
-      r.move_in, r.memo, JSON.stringify(r.slots), v.phone_hash, await sha256(token), `+${REQUEST_DAYS} days`).run();
+      r.move_in, r.memo, JSON.stringify(r.slots), v.phone_hash, await sha256(token), `+${REQUEST_DAYS} days`,
+      fa ? fa.form.base_version : null, fa ? JSON.stringify(fa.open) : null, fa ? JSON.stringify(fa.missing_ad) : null).run();
     const id = ins.meta.last_row_id;
     await env.DB.batch([
-      env.DB.prepare('INSERT INTO request_private (request_id, phone_enc, addr_enc) VALUES (?, ?, ?)')
-        .bind(id, await seal(env, normPhone(b.phone)), await seal(env, r.addr)),
+      env.DB.prepare('INSERT INTO request_private (request_id, phone_enc, addr_enc, answers_enc) VALUES (?, ?, ?, ?)')
+        .bind(id, await seal(env, normPhone(b.phone)), await seal(env, r.addr), fa ? await sealAnswers(env, fa.priv) : null),
       env.DB.prepare(`INSERT INTO consents (subject, request_id, kind, version) VALUES ('손님', ?, '수집·이용', ?)`).bind(id, CONSENT_VERSION),
       env.DB.prepare('UPDATE phone_codes SET used = 1 WHERE id = ?').bind(v.id),
       ...r.offices.map((oid) => env.DB.prepare(
-        `INSERT INTO deliveries (request_id, office_id, status, sent_at) VALUES (?, ?, '전달', datetime('now'))`).bind(id, oid)),
+        `INSERT INTO deliveries (request_id, office_id, status, sent_at, office_form_ver, extra_answers, ask_later)
+         VALUES (?, ?, '전달', datetime('now'), ?, ?, ?)`).bind(id, oid,
+        fa ? (fa.form.office_versions[oid] ?? 0) : null,
+        fa && fa.extra[oid] ? JSON.stringify(fa.extra[oid]) : null,
+        fa && fa.askLater[oid]?.length ? JSON.stringify(fa.askLater[oid]) : null)),
     ]);
     for (const oid of r.offices) {
       await notifyOffice(env, oid, `[그레이트에이치] 새 손님 의뢰: ${r.dong} ${r.property_type} ${r.deal_type} (${r.kind}). 원스톱에서 수락·거절해 주세요.`, '새 의뢰');
@@ -297,8 +314,10 @@ export async function purgeRequest(env, id, status) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM request_private WHERE request_id = ?').bind(id),
     env.DB.prepare(`UPDATE requests SET status = ?, memo = NULL, slots = '[]', phone_hash = 'deleted', result_hash = 'deleted-' || id,
-                      price_min = NULL, price_max = NULL, monthly_max = NULL, area_min = NULL, area_max = NULL WHERE id = ?`).bind(status, id),
-    env.DB.prepare(`UPDATE deliveries SET status = CASE WHEN status IN ('전달 전', '전달', '수락') THEN '만료' ELSE status END, note = NULL WHERE request_id = ?`).bind(id),
+                      price_min = NULL, price_max = NULL, monthly_max = NULL, area_min = NULL, area_max = NULL,
+                      answers = NULL, missing_ad = NULL WHERE id = ?`).bind(status, id),
+    env.DB.prepare(`UPDATE deliveries SET status = CASE WHEN status IN ('전달 전', '전달', '수락') THEN '만료' ELSE status END, note = NULL,
+                      extra_answers = NULL, ask_later = NULL WHERE request_id = ?`).bind(id),
   ]);
 }
 
@@ -337,7 +356,8 @@ export async function handleOfficeRequests(req, env, url, who) {
   if (!who.office_id) return json({ error: '사무소가 정해지지 않았어요' }, 400);
   if (url.pathname === '/api/office/requests' && req.method === 'GET') {
     const rows = (await env.DB.prepare(
-      `SELECT d.id AS delivery_id, d.status AS my_status, d.slot AS my_slot, d.note AS my_note, d.sent_at, d.imported_property_id, r.*
+      `SELECT d.id AS delivery_id, d.status AS my_status, d.slot AS my_slot, d.note AS my_note, d.sent_at, d.imported_property_id,
+              d.extra_answers, d.ask_later, r.*
          FROM deliveries d JOIN requests r ON r.id = d.request_id
         WHERE d.office_id = ? ORDER BY d.id DESC LIMIT 100`,
     ).bind(who.office_id).all()).results;
@@ -345,10 +365,17 @@ export async function handleOfficeRequests(req, env, url, who) {
     for (const r of rows) {
       const v = { ...officeView(r), status: r.status, delivery_id: r.delivery_id, my_status: r.my_status, my_slot: r.my_slot, my_note: r.my_note,
         imported_property_id: r.imported_property_id > 0 ? r.imported_property_id : null };
+      delete v.answers; delete v.missing_ad;
+      const fa = officeAnswers(r, who.office_id);
+      if (fa) v.form = fa;
       // 손님이 이 사무소를 고르고 연락처 전달에 동의한 뒤에만 번호·물건 주소가 보임
       if (r.my_status === '선택됨' && r.status === '만남 확정') {
-        const priv = await env.DB.prepare('SELECT phone_enc, addr_enc FROM request_private WHERE request_id = ?').bind(r.id).first();
-        if (priv) v.customer = { phone: await unseal(env, priv.phone_enc), addr: await unseal(env, priv.addr_enc) };
+        const priv = await env.DB.prepare('SELECT phone_enc, addr_enc, answers_enc FROM request_private WHERE request_id = ?').bind(r.id).first();
+        if (priv) {
+          v.customer = { phone: await unseal(env, priv.phone_enc), addr: await unseal(env, priv.addr_enc) };
+          const pa = await unsealAnswers(env, priv.answers_enc);
+          if (pa.bld_nm) v.customer.bld_nm = pa.bld_nm.v;
+        }
         v.db_consent = await hasDbConsent(env, r.id, who.office_id);
       }
       out.push(v);
@@ -359,13 +386,13 @@ export async function handleOfficeRequests(req, env, url, who) {
   const im = url.pathname.match(/^\/api\/office\/requests\/(\d+)\/import$/);
   if (im && req.method === 'POST') {
     const d = await env.DB.prepare(
-      `SELECT d.*, r.kind, r.status AS rstatus, r.deal_type, r.price_min, r.price_max, r.monthly_max
+      `SELECT d.*, r.kind, r.status AS rstatus, r.deal_type, r.price_min, r.price_max, r.monthly_max, r.answers, r.form_ver
          FROM deliveries d JOIN requests r ON r.id = d.request_id WHERE d.id = ? AND d.office_id = ?`,
     ).bind(Number(im[1]), who.office_id).first();
     if (!d) return json({ error: '의뢰를 찾을 수 없어요' }, 404);
     if (d.status !== '선택됨' || d.rstatus !== '만남 확정' || d.kind !== '내놓기') return json({ error: '만나기로 한 내놓기 의뢰만 가져올 수 있어요' }, 400);
     if (!(await hasDbConsent(env, d.request_id, who.office_id))) return json({ error: '손님이 고객 장부 등록에 아직 동의하지 않았어요' }, 403);
-    const priv = await env.DB.prepare('SELECT phone_enc, addr_enc FROM request_private WHERE request_id = ?').bind(d.request_id).first();
+    const priv = await env.DB.prepare('SELECT phone_enc, addr_enc, answers_enc FROM request_private WHERE request_id = ?').bind(d.request_id).first();
     if (!priv) return json({ error: '기한이 지나 손님 정보가 지워졌어요' }, 409);
     const lock = await env.DB.prepare('UPDATE deliveries SET imported_property_id = -1 WHERE id = ? AND imported_property_id IS NULL').bind(d.id).run();
     if (lock.meta.changes !== 1) return json({ error: '이미 가져왔어요' }, 409);
@@ -376,9 +403,13 @@ export async function handleOfficeRequests(req, env, url, who) {
        ON CONFLICT(office_id, phone) DO UPDATE SET consent_at = excluded.consent_at, consent_note = excluded.consent_note`,
     ).bind(who.office_id, `AI 비서 손님 #${d.request_id}`, phone, `AI 비서 의뢰 #${d.request_id}: 고객 장부·광고 준비 동의 (${CONSENT_VERSION})`).run();
     const cust = await env.DB.prepare('SELECT id FROM customers WHERE office_id = ? AND phone = ?').bind(who.office_id, phone).first();
+    // (2단계) 손님이 적은 종류별 칸도 매물 칸으로 (대장 확인은 원스톱에서 다시)
+    const extraCols = d.form_ver ? answersToProperty(JSON.parse(d.answers || '{}'), await unsealAnswers(env, priv.answers_enc)) : {};
+    const cols = ['office_id', 'customer_id', 'road_addr', 'deal_type', 'price', 'monthly_rent', ...Object.keys(extraCols)];
+    const vals = [who.office_id, cust.id, await unseal(env, priv.addr_enc), d.deal_type, d.price_max ?? d.price_min, d.monthly_max, ...Object.values(extraCols)];
     const res = await env.DB.prepare(
-      `INSERT INTO properties (office_id, customer_id, road_addr, deal_type, price, monthly_rent) VALUES (?, ?, ?, ?, ?, ?)`,
-    ).bind(who.office_id, cust.id, await unseal(env, priv.addr_enc), d.deal_type, d.price_max ?? d.price_min, d.monthly_max).run();
+      `INSERT INTO properties (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+    ).bind(...vals).run();
     const pid = res.meta.last_row_id;
     await env.DB.prepare('UPDATE deliveries SET imported_property_id = ? WHERE id = ?').bind(pid, d.id).run();
     return json({ ok: true, property_id: pid, customer_id: cust.id });

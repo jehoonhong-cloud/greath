@@ -54,7 +54,7 @@ const num = (v) => (v === '' || v == null ? null : Number(v));
 const kstNow = (now) => new Date(now + 9 * 3600e3);
 
 // 의뢰 칸 검사. 고친 값을 돌려줌
-export function checkRequest(b, { gus = ['강서구'], now = Date.now() } = {}) {
+export function checkRequest(b, { gus = ['강서구'], now = Date.now(), types = PROPERTY_TYPES } = {}) {
   const errs = [];
   const r = {
     kind: b.kind, gu: b.gu, dong: String(b.dong || '').trim(), property_type: b.property_type, deal_type: b.deal_type,
@@ -65,7 +65,7 @@ export function checkRequest(b, { gus = ['강서구'], now = Date.now() } = {}) 
   if (!KINDS.includes(r.kind)) errs.push('내놓기·찾기를 골라 주세요');
   if (!gus.includes(r.gu)) errs.push(`지금은 ${gus.join(', ')}만 받아요`);
   if (!r.dong) errs.push('동을 골라 주세요');
-  if (!PROPERTY_TYPES.includes(r.property_type)) errs.push('물건 종류를 골라 주세요');
+  if (!types.includes(r.property_type)) errs.push('물건 종류를 골라 주세요');
   if (!DEAL_TYPES.includes(r.deal_type)) errs.push('거래 종류를 골라 주세요');
   for (const k of ['price_min', 'price_max', 'monthly_max', 'area_min', 'area_max']) {
     if (r[k] != null && !(Number.isFinite(r[k]) && r[k] >= 0 && r[k] < 1e7)) errs.push('금액·면적은 숫자로 적어 주세요');
@@ -97,6 +97,8 @@ export function officeView(req) {
     id: req.id, kind: req.kind, gu: req.gu, dong: req.dong, property_type: req.property_type, deal_type: req.deal_type,
     price_min: req.price_min, price_max: req.price_max, monthly_max: req.monthly_max, area_min: req.area_min, area_max: req.area_max,
     move_in: req.move_in, memo: req.memo, slots: typeof req.slots === 'string' ? JSON.parse(req.slots) : req.slots,
+    ...(req.form_ver ? { form_ver: req.form_ver, answers: typeof req.answers === 'string' ? JSON.parse(req.answers || '{}') : (req.answers || {}),
+      missing_ad: typeof req.missing_ad === 'string' ? JSON.parse(req.missing_ad || '[]') : (req.missing_ad || []) } : {}),
     created_at: req.created_at, expires_at: req.expires_at,
   };
 }

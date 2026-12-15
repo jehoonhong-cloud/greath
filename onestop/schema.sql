@@ -222,6 +222,9 @@ CREATE TABLE IF NOT EXISTS requests (
   move_in       TEXT,
   memo          TEXT,                       -- 손님 글 그대로 (연락처·상세주소는 막음, AI에 안 보냄)
   slots         TEXT NOT NULL DEFAULT '[]', -- 방문 가능 시간 JSON (최대 3개)
+  form_ver      INTEGER,                    -- (2단계) 기본 양식 판. NULL = 1단계 의뢰
+  answers       TEXT,                       -- (2단계) 종류별 칸 답 JSON {칸:{v,src}} (주소를 알 수 있는 값은 빼고)
+  missing_ad    TEXT,                       -- (2단계) 광고 필수인데 빈 칸 JSON
   status        TEXT NOT NULL DEFAULT '접수', -- 접수 / 만남 확정 / 만료 / 취소
   phone_hash    TEXT NOT NULL,
   result_hash   TEXT NOT NULL UNIQUE,       -- 일회용 결과 링크(해시만 저장)
@@ -234,7 +237,8 @@ CREATE INDEX IF NOT EXISTS ix_requests_phone ON requests(phone_hash, status);
 CREATE TABLE IF NOT EXISTS request_private (
   request_id INTEGER PRIMARY KEY,
   phone_enc  TEXT NOT NULL,
-  addr_enc   TEXT
+  addr_enc   TEXT,
+  answers_enc TEXT                -- (2단계) 주소를 알 수 있는 답(단지·건물 이름, 대장 원본) 암호화
 );
 
 -- 동의 기록: 손님 수집·이용 / (3번) 연락처 전달 / (4번) 고객 DB·광고 준비
@@ -259,6 +263,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
   slot        TEXT,                          -- 사무소가 고른 방문 시간
   note        TEXT,
   imported_property_id INTEGER,              -- (4번) 손님 동의 뒤 원스톱 매물로 가져온 번호
+  office_form_ver INTEGER,                   -- (2단계) 손님이 볼 때 이 사무소 양식 판
+  extra_answers TEXT,                        -- (2단계) 이 사무소 추가 질문의 답 JSON (이 사무소에만 보임)
+  ask_later   TEXT,                          -- (2단계) 못 물은 질문·빈 필수 칸 → 상담 때 확인
   UNIQUE (request_id, office_id)
 );
 CREATE INDEX IF NOT EXISTS ix_deliveries_office ON deliveries(office_id, status);
@@ -297,4 +304,15 @@ CREATE TABLE IF NOT EXISTS help_logs (
   source     TEXT,
   ip_hash    TEXT,                       -- AI 요금 막기: 접속 주소마다 하루 20번까지만 AI 답
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- (2단계) 사무소별 양식 덮어쓰기. 판마다 한 줄, 고치면 새 판 (예전 의뢰는 그 판으로 다시 보임)
+CREATE TABLE IF NOT EXISTS office_forms (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id  INTEGER NOT NULL,
+  version    INTEGER NOT NULL,
+  base_ver   INTEGER NOT NULL,
+  spec       TEXT NOT NULL,            -- {hide:[칸], require:[칸], extra:[{id,label,type,options,kinds,types}]}
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (office_id, version)
 );
