@@ -53,20 +53,21 @@
 </style>
 </head>
 <body>
-<header><div><b>그레이트에이치</b> 중개사 지도</div><div class="note" style="color:#cfd6e4">서울 강서구</div></header>
+<header><div><b>그레이트에이치</b> 중개사 지도</div><div class="note" style="color:#cfd6e4">서울</div></header>
 <div class="wrap">
   <div id="map"></div>
   <aside>
     <div class="tools">
       <select id="area" onchange="goArea()" style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:130px">
-        <option value="">동네·역 고르기</option>
+        <option value="">구 고르기</option>
       </select>
-      <input id="q" placeholder="사무소 이름 검색" oninput="render()">
+      <input id="q" placeholder="보이는 곳에서 이름 검색" oninput="render()">
       <button class="ghost" onclick="locate()" title="위치는 이 기기 안에서만 써요">내 위치</button>
     </div>
     <div id="listView">
       <div id="adWrap"></div>
       <h3 id="listTitle">지도 가운데에서 가까운 순</h3>
+      <div id="more" class="note" style="margin:0 12px" hidden>지도를 조금 더 확대하면 이 주변 사무소가 모두 나와요.</div>
       <div id="list"></div>
       <div class="foot note" id="disclosure"></div>
     </div>
@@ -76,19 +77,44 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-// 이사 갈 동네를 먼저 고르면 그 중심에서 가까운 순 (좌표는 역 위치 대략값)
-const AREAS = [
-  ['마곡역', 37.5602, 126.8254], ['마곡나루역', 37.5667, 126.8272], ['발산역', 37.5585, 126.8376],
-  ['가양역', 37.5614, 126.8543], ['등촌역', 37.5506, 126.8656], ['화곡역', 37.5416, 126.8404],
-  ['우장산역', 37.5486, 126.8361], ['송정역', 37.5612, 126.8114], ['방화역', 37.5775, 126.8128],
-];
-let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false;
+// 구를 고르면 그 구 사무소가 많은 곳 가운데로 이동 (좌표는 공공데이터 사무소 위치의 가운데값)
+const AREAS = /*AREAS*/[];
+let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false, CHECKED = null;
+const MIN_ZOOM = 13; // 이보다 멀리 보면 사무소를 불러오지 않음
 
 $('area').innerHTML += AREAS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
-function goArea() { const a = AREAS[$('area').value]; if (a) map.setView([a[1], a[2]], 16); }
-const map = L.map('map', { zoomControl: true }).setView([center.lat, center.lon], 15);
+function goArea() { const a = AREAS[$('area').value]; if (a) map.setView([a[1], a[2]], 15); }
+const map = L.map('map', { zoomControl: true, preferCanvas: true }).setView([center.lat, center.lon], 15);
+const layer = L.layerGroup().addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
-map.on('moveend', () => { const c = map.getCenter(); center = { lat: c.lat, lon: c.lng }; render(); });
+let timer = null, seq = 0;
+map.on('moveend', () => { const c = map.getCenter(); center = { lat: c.lat, lon: c.lng }; render(); clearTimeout(timer); timer = setTimeout(load, 350); });
+
+// 지도에 보이는 곳의 사무소를 서버에서 다시 받아옴
+async function load() {
+  if (map.getZoom() < MIN_ZOOM) {
+    offices = offices.filter((o) => o.id === selected); layer.clearLayers(); markers.clear();
+    $('more').hidden = true;
+    $('list').innerHTML = '<div class="empty">지도를 조금 더 확대하면 사무소가 나와요</div>';
+    $('listTitle').textContent = '지도 가운데에서 가까운 순';
+    $('adWrap').innerHTML = '';
+    return;
+  }
+  const b = map.getBounds(), c = map.getCenter(), my = ++seq;
+  const qs = new URLSearchParams({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), lat: c.lat, lon: c.lng });
+  const r = await fetch('/api/map/offices?' + qs).then((x) => x.json()).catch(() => ({ error: '사무소 목록을 불러오지 못했어요' }));
+  if (my !== seq) return; // 그새 지도를 또 움직였으면 버림
+  if (r.error) { $('list').innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
+  REVIEWS = !!r.reviews_on;
+  CHECKED = r.checked_at;
+  const keep = offices.find((o) => o.id === selected);
+  offices = [...r.list];
+  if (keep && !offices.some((o) => o.id === keep.id)) offices.push(keep);
+  $('disclosure').textContent = r.disclosure;
+  $('more').hidden = !r.more;
+  drawMarkers();
+  render();
+}
 
 function dist(a, b) {
   const R = 6371000, r = Math.PI / 180;
@@ -124,17 +150,19 @@ function render() {
   $('adWrap').innerHTML = ads.length ? `<h3>광고</h3><div class="adbox">${ads.map(itemHtml).join('')}</div>` : '';
   const list = shown.sort(byD);
   $('listTitle').textContent = `지도 가운데에서 가까운 순 · ${list.length}곳`;
+  if (map.getZoom() < MIN_ZOOM) $('listTitle').textContent = '지도 가운데에서 가까운 순';
   $('list').innerHTML = list.slice(0, 80).map(itemHtml).join('') || '<div class="empty">조건에 맞는 사무소가 없어요</div>';
 }
 
 function drawMarkers() {
+  layer.clearLayers(); markers.clear();
   for (const o of offices) {
     if (o.lat == null) continue;
     const m = o.ad
       ? L.marker([o.lat, o.lon], { icon: L.divIcon({ className: '', html: `<div class="pin-ad">광고 · ${esc(o.name.replace(/공인중개사사무소|부동산중개/g, '').slice(0, 8))}</div>`, iconSize: null }), zIndexOffset: 1000 })
       : L.circleMarker([o.lat, o.lon], { radius: 6, color: '#13213c', weight: 1, fillColor: '#8a93a6', fillOpacity: 0.9 });
     m.on('click', () => openDetail(o.id));
-    m.addTo(map);
+    m.addTo(layer);
     markers.set(o.id, m);
   }
 }
@@ -169,7 +197,7 @@ async function openDetail(id) {
       <div><b>${s.accuracy}</b>중개보수·계약 절차를 미리 설명받았어요</div><div><b>${s.manner}</b>응대가 친절했어요</div><div><b>${s.local}</b>동네 정보를 잘 알아요</div></div>` : ''}
     <div id="reviews" class="note">불러오는 중…</div>
     <p class="note" style="margin-top:16px">후기는 그 사무소의 중개보수 영수증을 확인한 손님만 쓸 수 있어요. 광고 사무소도 같은 규칙이에요. 작성자를 알아볼 수 없게 건물명과 계약 시기는 공개하지 않아요.</p>` : ''}
-    <p class="note">정보 기준일: ${esc((o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>
+    <p class="note">정보 기준일: ${esc(CHECKED || (o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>
     <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>`;
   if (!REVIEWS) { render(); return; }
   const r = await fetch(`/api/map/offices/${id}/reviews`).then((x) => x.json());
@@ -204,15 +232,7 @@ function locate() {
   navigator.geolocation.getCurrentPosition((p) => map.setView([p.coords.latitude, p.coords.longitude], 16), () => alert('위치 권한이 없어요. 동 이름으로 찾아 주세요.'));
 }
 
-(async () => {
-  const r = await fetch('/api/map/offices').then((x) => x.json());
-  if (r.error) { $('list').innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
-  REVIEWS = !!r.reviews_on;
-  offices = [...r.list];
-  $('disclosure').textContent = r.disclosure;
-  drawMarkers();
-  render();
-})();
+load();
 </script>
 </body>
 </html>

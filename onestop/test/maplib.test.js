@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeSeoulRow, isVisible, utmkToWgs84, wgs84ToUtmk, distanceM, adActive, cleanSelfTags,
   checkAdText, reviewSummary, arrangeList, receiptHash, withinMonths,
+  diffOffices, checkAddrGu, viewBox, MAX_HALF, MAX_MISSING,
 } from '../src/maplib.js';
 
 // 서울시 landBizInfo 실제 응답 한 줄 (2026-12-13 샘플)
@@ -65,3 +66,37 @@ const { ads, list } = arrangeList(offices, center, '2026-12-13');
 assert.deepEqual(ads.map((x) => x.id), [4, 3], '광고 칸은 가까운 광고 최대 2곳');
 assert.deepEqual(list.map((x) => x.id), [2, 4, 3, 1, 5], '전체 목록은 광고와 상관없이 가까운 순');
 console.log('지도 테스트 통과');
+
+// ---- 서울 전체: 바뀐 곳만 쓰기 ----
+{
+  const a = { ...o, sys_reg_no: 'A' }, b = { ...o, sys_reg_no: 'B' }, c = { ...o, sys_reg_no: 'C' };
+  const d = diffOffices([a, b, c], [a, { ...b, tel: '02-000-0000' }, { ...o, sys_reg_no: 'D' }]);
+  assert.deepEqual(d.changed.map((x) => x.sys_reg_no), ['B', 'D']);
+  assert.deepEqual(d.missing, ['C']);
+  assert.equal(d.missing_skipped, false);
+  // 같은 내용이면 아무것도 안 씀
+  assert.equal(diffOffices([a, b], [a, b]).changed.length, 0);
+  // 휴업 중이던 곳이 목록에서 빠져도 '확인 중'으로 바꾸지 않음
+  assert.equal(diffOffices([{ ...c, status: '휴업' }], []).missing.length, 0);
+  // 한꺼번에 너무 많이 빠지면(공공데이터 쪽 문제) 건드리지 않음
+  const many = Array.from({ length: MAX_MISSING + 1 }, (_, i) => ({ ...o, sys_reg_no: `M${i}` }));
+  assert.equal(diffOffices(many, []).missing_skipped, true);
+}
+assert.equal(checkAddrGu({ ...o, addr: '서울특별시 강남구 도산대로 225', gu: '강서구' }).status, '주소 확인 필요');
+assert.equal(checkAddrGu(o).status, '영업중');
+assert.equal(checkAddrGu({ ...o, gu: '강서구', status: '휴업' }).status, '휴업');
+// ---- 지도에 보이는 범위 ----
+{
+  const fb = { lat: 37.56, lon: 126.82 };
+  const v = viewBox({ s: '37.55', w: '126.81', n: '37.57', e: '126.83', lat: '37.56', lon: '126.82' }, fb);
+  assert.ok(Math.abs(v.s - 37.55) < 1e-9 && Math.abs(v.e - 126.83) < 1e-9);
+  // 아주 넓게 보면 가운데 기준으로 줄임
+  const wide = viewBox({ s: '37.0', w: '126.0', n: '38.0', e: '128.0', lat: '37.5', lon: '127.0' }, fb);
+  assert.ok(Math.abs((wide.n - wide.s) / 2 - MAX_HALF.lat) < 1e-9 && Math.abs((wide.e - wide.w) / 2 - MAX_HALF.lon) < 1e-9);
+  assert.ok(Math.abs(wide.center.lat - 37.5) < 1e-9);
+  // 값이 없거나 이상하면 기본 위치
+  const none = viewBox({ s: 'x' }, fb);
+  assert.equal(none.center.lat, fb.lat);
+  assert.ok(none.s < fb.lat && none.n > fb.lat);
+}
+console.log('서울 전체 갱신·범위 테스트 통과');

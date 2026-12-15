@@ -1,6 +1,6 @@
 // 중개사 지도 API: 공개(손님용) + 관리(토큰 필요) + 매일 갱신
 import {
-  SEOUL_URL, JUSO_COORD_URL, normalizeSeoulRow, coordParams, utmkToWgs84, isVisible,
+  SEOUL_URL, JUSO_COORD_URL, normalizeSeoulRow, coordParams, utmkToWgs84, isVisible, diffOffices, checkAddrGu, viewBox, OFFICE_FIELDS,
   adActive, cleanSelfTags, checkAdText, reviewSummary, arrangeList, receiptHash, withinMonths, PROPERTY_TYPES, DEAL_TYPES,
 } from './maplib.js';
 
@@ -8,7 +8,8 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
 export const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-const DEFAULT_SGG = '11500'; // 서울 강서구
+const SEOUL_PREFIX = '11'; // 서울 시군구 코드 앞자리
+const MAX_LIST = 800; // 한 번에 보내는 사무소 수
 const DEFAULT_CENTER = { lat: 37.5601, lon: 126.8255 }; // 마곡중앙로 일대
 
 // 후기는 법 확인 전까지 닫아 둠. MAP_REVIEWS=on 일 때만 공개 화면·API에 나옴
@@ -17,10 +18,15 @@ export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비�
   + '길벗공인중개사사무소는 그레이트에이치 대표가 소유한 중개사무소이고, 광고 자리 규칙은 다른 사무소와 똑같이 적용해요. '
   + '사무소 정보는 서울시 부동산 중개업소 공공데이터로 매일 갱신해요. 틀린 정보는 각 사무소 카드의 수정 요청으로 알려 주세요.';
 
-async function loadOffices(env, sgg) {
+async function loadOffices(env, box) {
   const today = todayKst();
+  const { lat, lon } = box.center;
   const [offices, profiles, ads, reviews] = await Promise.all([
-    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, dong, status, lat, lon, synced_at FROM offices WHERE sgg_cd = ? AND status IN ('영업중', '확인 중')`).bind(sgg).all(),
+    // 지도에 보이는 범위 안에서 가운데와 가까운 순으로 최대 MAX_LIST곳 (위경도 색인으로 범위만 읽음)
+    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, gu, dong, status, lat, lon, synced_at FROM offices
+                     WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND status IN ('영업중', '확인 중')
+                     ORDER BY (lat - ?) * (lat - ?) + (lon - ?) * (lon - ?) LIMIT ?`)
+      .bind(box.s, box.n, box.w, box.e, lat, lat, lon, lon, MAX_LIST).all(),
     env.DB.prepare('SELECT * FROM office_profiles').all(),
     env.DB.prepare('SELECT * FROM ad_contracts WHERE start_date <= ? AND end_date >= ?').bind(today, today).all(),
     env.DB.prepare(`SELECT office_id, property_type, deal_type, contract_month, score_accuracy, score_manner, score_local, status
@@ -51,11 +57,15 @@ async function loadOffices(env, sgg) {
 export async function handleMapPublic(req, env, url) {
   const p = url.pathname;
   if (p === '/api/map/offices' && req.method === 'GET') {
-    const sgg = url.searchParams.get('sgg') || DEFAULT_SGG;
-    const lat = Number(url.searchParams.get('lat')) || DEFAULT_CENTER.lat;
-    const lon = Number(url.searchParams.get('lon')) || DEFAULT_CENTER.lon;
-    const offices = await loadOffices(env, sgg);
-    return json({ ...arrangeList(offices, { lat, lon }, todayKst()), center: DEFAULT_CENTER, disclosure: DISCLOSURE, reviews_on: reviewsOn(env) });
+    const box = viewBox(Object.fromEntries(url.searchParams), DEFAULT_CENTER);
+    const [offices, meta] = await Promise.all([
+      loadOffices(env, box),
+      env.DB.prepare(`SELECT v FROM map_meta WHERE k = 'last_sync'`).first().catch(() => null),
+    ]);
+    return json({
+      ...arrangeList(offices, box.center, todayKst()), center: DEFAULT_CENTER, box, more: offices.length >= MAX_LIST,
+      checked_at: meta?.v || null, disclosure: DISCLOSURE, reviews_on: reviewsOn(env),
+    });
   }
   if (!reviewsOn(env) && /^\/api\/map\/(offices\/\d+\/reviews|reviews\/\d+\/report)$/.test(p)) {
     return json({ error: '후기는 아직 열지 않았어요' }, 404);
@@ -90,8 +100,8 @@ export async function handleMapPublic(req, env, url) {
 }
 
 // ---- 공공데이터 갱신 ----
-// 서울시 목록을 1,000줄씩 받아 해당 구만 저장 (외부 호출 약 26번)
-export async function syncOffices(env, sgg = DEFAULT_SGG) {
+// 서울시 목록 전체를 1,000줄씩 받아(외부 호출 약 26번) 이전과 비교해 바뀐 사무소만 저장
+export async function syncOffices(env) {
   if (!env.SEOUL_API_KEY) throw new Error('SEOUL_API_KEY가 없어요 (서울 열린데이터광장 인증키)');
   const get = async (s, e) => {
     const r = await fetch(`${SEOUL_URL}/${encodeURIComponent(env.SEOUL_API_KEY)}/json/landBizInfo/${s}/${e}/`);
@@ -104,9 +114,12 @@ export async function syncOffices(env, sgg = DEFAULT_SGG) {
   let rows = first.row || [];
   const total = Number(first.list_total_count || 0);
   for (let s = 1001; s <= total; s += 1000) rows = rows.concat((await get(s, s + 999)).row || []);
-  // 구 코드는 이 구인데 주소가 다른 구인 곳(예: 이전 후 미정리)은 지도에 안 보이게 '주소 확인 필요'로 저장
-  const mine = rows.map(normalizeSeoulRow).filter((o) => o.sgg_cd === sgg && o.sys_reg_no)
-    .map((o) => (o.gu && !o.addr.includes(o.gu) ? { ...o, status: '주소 확인 필요' } : o));
+  const incoming = rows.map(normalizeSeoulRow).filter((o) => o.sgg_cd.startsWith(SEOUL_PREFIX) && o.sys_reg_no).map(checkAddrGu);
+  if (incoming.length < total * 0.9) throw new Error(`서울시 목록이 덜 왔어요 (${incoming.length}/${total})`);
+  const existing = await env.DB.prepare(
+    `SELECT sys_reg_no, ${OFFICE_FIELDS.join(', ')} FROM offices WHERE sgg_cd LIKE '${SEOUL_PREFIX}%'`,
+  ).all();
+  const { changed, missing, missing_skipped } = diffOffices(existing.results, incoming);
   const stmt = env.DB.prepare(
     `INSERT INTO offices (sys_reg_no, reg_no, name, ceo, tel, addr, sgg_cd, gu, dong, status, adm_cd, rn_mgt_sn, udrt_yn, bld_mnnm, bld_slno, synced_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
@@ -114,30 +127,39 @@ export async function syncOffices(env, sgg = DEFAULT_SGG) {
        status = excluded.status, synced_at = excluded.synced_at,
        lat = CASE WHEN offices.addr = excluded.addr THEN offices.lat END,
        lon = CASE WHEN offices.addr = excluded.addr THEN offices.lon END,
-       addr = excluded.addr, adm_cd = excluded.adm_cd, rn_mgt_sn = excluded.rn_mgt_sn, udrt_yn = excluded.udrt_yn,
-       bld_mnnm = excluded.bld_mnnm, bld_slno = excluded.bld_slno, dong = excluded.dong`,
+       addr = excluded.addr, sgg_cd = excluded.sgg_cd, gu = excluded.gu, adm_cd = excluded.adm_cd, rn_mgt_sn = excluded.rn_mgt_sn,
+       udrt_yn = excluded.udrt_yn, bld_mnnm = excluded.bld_mnnm, bld_slno = excluded.bld_slno, dong = excluded.dong`,
   );
-  for (let i = 0; i < mine.length; i += 50) {
-    await env.DB.batch(mine.slice(i, i + 50).map((o) => stmt.bind(
+  const batches = [];
+  for (let i = 0; i < changed.length; i += 50) {
+    batches.push(changed.slice(i, i + 50).map((o) => stmt.bind(
       o.sys_reg_no, o.reg_no, o.name, o.ceo, o.tel, o.addr, o.sgg_cd, o.gu, o.dong, o.status,
       o.adm_cd, o.rn_mgt_sn, o.udrt_yn, o.bld_mnnm, o.bld_slno,
     )));
   }
   // 이번 목록에서 빠진 사무소는 바로 숨기지 않고 '확인 중'으로 (수집 누락일 수 있음)
-  const ids = new Set(mine.map((o) => o.sys_reg_no));
-  const old = await env.DB.prepare(`SELECT sys_reg_no FROM offices WHERE sgg_cd = ? AND status = '영업중'`).bind(sgg).all();
-  for (const o of old.results) {
-    if (!ids.has(o.sys_reg_no)) await env.DB.prepare(`UPDATE offices SET status = '확인 중' WHERE sys_reg_no = ?`).bind(o.sys_reg_no).run();
-  }
-  return { total_seoul: total, saved: mine.length, open: mine.filter(isVisible).length };
+  const gone = env.DB.prepare(`UPDATE offices SET status = '확인 중' WHERE sys_reg_no = ?`);
+  if (!missing_skipped) for (let i = 0; i < missing.length; i += 50) batches.push(missing.slice(i, i + 50).map((id) => gone.bind(id)));
+  batches.push([env.DB.prepare(
+    `INSERT INTO map_meta (k, v, updated_at) VALUES ('last_sync', ?, datetime('now'))
+     ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at`,
+  ).bind(todayKst())]);
+  for (const b of batches) await env.DB.batch(b);
+  return {
+    total_seoul: total, seoul_offices: incoming.length, open: incoming.filter(isVisible).length,
+    changed: changed.length, marked_check: missing_skipped ? 0 : missing.length, missing_skipped,
+  };
 }
 
 // 좌표 없는 사무소를 한 번에 limit곳씩 (무료 요금제 외부 호출 50번 제한)
-export async function geocodeMissing(env, limit = 40) {
+// after가 있으면 그 번호 다음부터 차례로(처음 한꺼번에 채울 때), 없으면 무작위로 골라
+// 좌표를 못 찾는 곳이 앞을 계속 막지 않게 함
+export async function geocodeMissing(env, limit = 40, after = null) {
   if (!env.JUSO_COORD_KEY) throw new Error('JUSO_COORD_KEY가 없어요 (도로명주소 좌표제공 API 키)');
-  const r = await env.DB.prepare(
-    `SELECT * FROM offices WHERE lat IS NULL AND status = '영업중' AND rn_mgt_sn != '' ORDER BY id LIMIT ?`,
-  ).bind(limit).all();
+  const base = `SELECT * FROM offices WHERE lat IS NULL AND status = '영업중' AND rn_mgt_sn != ''`;
+  const r = after != null
+    ? await env.DB.prepare(`${base} AND id > ? ORDER BY id LIMIT ?`).bind(after, limit).all()
+    : await env.DB.prepare(`${base} ORDER BY RANDOM() LIMIT ?`).bind(limit).all();
   let ok = 0;
   const failed = [];
   // 도로명주소 API는 짧은 시간에 연달아 부르면 거절해요 ("짧은 시간동안 다량의 주소검색 요청") → 호출 사이에 쉬기
@@ -157,14 +179,20 @@ export async function geocodeMissing(env, limit = 40) {
     }
   }
   const left = await env.DB.prepare(`SELECT COUNT(*) AS n FROM offices WHERE lat IS NULL AND status = '영업중'`).first();
-  return { geocoded: ok, failed, left: left.n };
+  const last = r.results.length ? r.results[r.results.length - 1].id : null;
+  return { geocoded: ok, failed, left: left.n, checked: r.results.length, last_id: last };
 }
 
 // ---- 관리 API (토큰 필요) ----
 export async function handleMapAdmin(req, env, url) {
   const p = url.pathname;
   if (p === '/api/map/sync' && req.method === 'POST') return json(await syncOffices(env));
-  if (p === '/api/map/geocode' && req.method === 'POST') return json(await geocodeMissing(env));
+  if (p === '/api/map/geocode' && req.method === 'POST') {
+    // 처음 한꺼번에 채울 때는 Mac에서 limit을 늘려 부름 (배포 환경은 외부 호출 한도 때문에 기본 40)
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 40, 1), 300);
+    const after = url.searchParams.get('after');
+    return json(await geocodeMissing(env, limit, after == null ? null : Number(after)));
+  }
   if (p === '/api/map/admin/offices' && req.method === 'GET') {
     const q = `%${url.searchParams.get('q') || ''}%`;
     const r = await env.DB.prepare('SELECT id, name, ceo, reg_no, addr, status, lat, lon FROM offices WHERE name LIKE ? OR addr LIKE ? ORDER BY name LIMIT 30').bind(q, q).all();

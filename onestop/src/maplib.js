@@ -177,3 +177,41 @@ export async function receiptHash(regNo, payDate, approvalNo) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+// ---- 서울 전체 갱신: 바뀐 사무소만 쓰기 (무료 요금제는 하루 쓰기 양이 정해져 있음) ----
+export const OFFICE_FIELDS = ['reg_no', 'name', 'ceo', 'tel', 'addr', 'sgg_cd', 'gu', 'dong', 'status', 'adm_cd', 'rn_mgt_sn', 'udrt_yn', 'bld_mnnm', 'bld_slno'];
+// 한 번에 이보다 많이 사라지면 공공데이터 쪽 문제로 보고 '확인 중'으로 바꾸지 않음
+export const MAX_MISSING = 500;
+export function diffOffices(existing, incoming) {
+  const old = new Map(existing.map((o) => [o.sys_reg_no, o]));
+  const changed = incoming.filter((o) => {
+    const e = old.get(o.sys_reg_no);
+    return !e || OFFICE_FIELDS.some((k) => String(e[k] ?? '') !== String(o[k] ?? ''));
+  });
+  const ids = new Set(incoming.map((o) => o.sys_reg_no));
+  const missing = existing.filter((e) => e.status === '영업중' && !ids.has(e.sys_reg_no)).map((e) => e.sys_reg_no);
+  return { changed, missing, missing_skipped: missing.length > MAX_MISSING };
+}
+
+// 구 코드는 이 구인데 주소가 다른 구인 곳(이전 후 미정리 등)은 '주소 확인 필요'로 두고 지도에서 숨김
+export function checkAddrGu(o) {
+  return o.gu && !o.addr.includes(o.gu) && o.status === '영업중' ? { ...o, status: '주소 확인 필요' } : o;
+}
+
+// 지도에 보이는 범위. 너무 넓으면 가운데 기준으로 줄여서 한 번에 읽는 양을 제한
+export const MAX_HALF = { lat: 0.03, lon: 0.04 }; // 대략 가로세로 6~7km
+export function viewBox(q, fallback) {
+  const num = (k) => (q[k] === undefined || q[k] === null || q[k] === '' ? NaN : Number(q[k]));
+  const [s, w, n, e] = ['s', 'w', 'n', 'e'].map(num);
+  const hasBox = [s, w, n, e].every(Number.isFinite) && n > s && e > w;
+  let lat = num('lat'); let lon = num('lon');
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    lat = hasBox ? (s + n) / 2 : fallback.lat;
+    lon = hasBox ? (w + e) / 2 : fallback.lon;
+  }
+  const hl = hasBox ? Math.min((n - s) / 2, MAX_HALF.lat) : MAX_HALF.lat / 2;
+  const ho = hasBox ? Math.min((e - w) / 2, MAX_HALF.lon) : MAX_HALF.lon / 2;
+  const cl = hasBox ? Math.min(Math.max(lat, s), n) : lat;
+  const co = hasBox ? Math.min(Math.max(lon, w), e) : lon;
+  return { center: { lat: cl, lon: co }, s: cl - hl, n: cl + hl, w: co - ho, e: co + ho };
+}

@@ -93,7 +93,16 @@ CREATE TABLE IF NOT EXISTS offices (
   lon         REAL,
   synced_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS ix_offices_sgg ON offices(sgg_cd, status);
+-- 구 코드 색인은 쓰지 않아 뺌 (무료 요금제 쓰기 양 절약). 지도는 위경도 색인으로 범위만 읽음
+DROP INDEX IF EXISTS ix_offices_sgg;
+CREATE INDEX IF NOT EXISTS ix_offices_geo ON offices(lat, lon);
+
+-- 지도 갱신 기록 (마지막 확인일 등)
+CREATE TABLE IF NOT EXISTS map_meta (
+  k TEXT PRIMARY KEY,
+  v TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 -- 사장님이 직접 쓰는 소개 (광고 고객만 사진·소개글 노출)
 CREATE TABLE IF NOT EXISTS office_profiles (
