@@ -135,7 +135,7 @@ export async function handleFillPublic(req, env, url, ipHash) {
     if (/[^0-9A-Za-z가-힣\-]/.test(short(b.dong) + short(b.ho))) return json({ error: '동·호는 숫자와 글자로만 적어 주세요' }, 400);
     const r = await fillFromAddress(env, { juso, type: b.type, dong: short(b.dong), ho: short(b.ho) }, { fetcher });
     // 손님 화면용: 실패 이유는 쉬운 말로만
-    return json({ answers: r.answers, fill_sig: await signFill(env, r.answers), show: r.show, area_m2: r.area_m2, missing_note: r.failed.length ? '일부는 공공 자료에서 못 찾았어요. 아는 만큼 적어 주세요.' : '' });
+    return json({ answers: r.answers, fill_sig: await signFill(env, r.answers), show: r.show, area_m2: r.area_m2, missing_note: r.failed.some((f) => f.src !== 'apt') ? '일부는 공공 자료에서 못 찾았어요. 아는 만큼 적어 주세요.' : '' });
   }
   return json({ error: 'not found' }, 404);
 }

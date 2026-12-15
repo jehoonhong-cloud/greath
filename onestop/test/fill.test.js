@@ -1,6 +1,6 @@
 // 2단계 A 시험: 가짜 공공 API 응답으로 주소 → 칸 채우기 (바깥 접속 없음)
 import assert from 'node:assert/strict';
-import { signFill, verifySrc, fillFromAddress, titleToAnswers, landToAnswers, landRows, jimokOf, customerShow } from '../src/fill.js';
+import { signFill, verifySrc, fillFromAddress, titleToAnswers, landToAnswers, landRows, jimokOf, customerShow, pickKapt, aptSummary, aptRows } from '../src/fill.js';
 import { buildForm, checkAnswers } from '../src/forms.js';
 
 const env = { DATA_KEY: Buffer.alloc(32, 7).toString('base64'), DATA_GO_KR_BLDG_KEY: 'test-key', VWORLD_API_KEY: 'vw-key' };
@@ -16,11 +16,17 @@ const EXPOS = [
 ];
 const LAND = { landCharacteristicss: { field: [{ stdrYear: '2026', lndcgrCodeNm: '임야', lndpclAr: '3305.8', prposArea1Nm: '계획관리지역', prposArea2Nm: '지정되지않음', roadSideCodeNm: '세로한면(가)', pblntfPclnd: '150000' }] } };
 
-function fakeFetch(log, { fail = false } = {}) {
+const APT_LIST = [{ kaptCode: 'A10000001', kaptName: '시험타워' }, { kaptCode: 'A10000002', kaptName: '마곡엠밸리7단지' }];
+const APT_BASS = { response: { header: { resultCode: '00' }, body: { item: { kaptCode: 'A10000001', kaptName: '시험타워', kaptdaCnt: '98', kaptDongCnt: '1', codeHeatNm: '개별난방', codeHallNm: '계단식', kaptUsedate: '20150310' } } } };
+const APT_DTL = { response: { header: { resultCode: '00' }, body: { item: { kaptCode: 'A10000001', kaptdPcnt: '20', kaptdPcntu: '110', kaptdEcnt: '2' } } } };
+function fakeFetch(log, { fail = false, title = TITLE } = {}) {
   return async (url) => {
     log.push(url);
     if (fail) return { ok: false, status: 503, text: async () => 'busy' };
-    if (url.includes('getBrTitleInfo')) return ok(wrap(TITLE));
+    if (url.includes('getLegaldongAptList4')) return ok(wrap(APT_LIST));
+    if (url.includes('getAphusBassInfoV5')) return ok(APT_BASS);
+    if (url.includes('getAphusDtlInfoV5')) return ok(APT_DTL);
+    if (url.includes('getBrTitleInfo')) return ok(wrap(title));
     if (url.includes('getBrExposPubuseAreaInfo')) return ok(wrap(url.includes('hoNm=701&') || url.endsWith('hoNm=701') ? EXPOS : []));
     if (url.includes('getLandCharacteristics')) return ok(LAND);
     throw new Error('예상 못 한 주소 ' + url);
@@ -38,7 +44,25 @@ assert.equal(r.answers.floor.v, '7'); assert.equal(r.area_m2, 84.97); assert.equ
 assert.deepEqual(r.show.items.map((x) => x.label), ['건물 이름', '호', '층', '전용면적', '사용승인 연도']);
 assert.ok(r.show.note.includes('실제와 다를 수 있어요')); assert.equal(r.show.checked_on, '2026-12-15');
 assert.ok(!JSON.stringify(r.show).match(/공시|가격|소유/)); assert.equal(r.failed.length, 0);
-assert.equal(log.length, 2);
+assert.equal(log.length, 5); assert.ok(log.some((u) => u.includes('bjdCode=1150010500')) && log.some((u) => u.includes('kaptCode=A10000001')));
+assert.deepEqual(r.apt, { name: '시험타워', households: 98, dong_cnt: 1, heating: '개별난방', corridor: '계단식', use_date: '2015.03.10', parking: 130, elevator: 2 });
+assert.equal(r.answers.parking.src, 'bldg'); // 대장 값이 있으면 대장 우선
+assert.ok(!JSON.stringify(r.show).includes('난방')); // 단지 정보는 손님 화면에 안 보임
+
+// 대장에 주차·승강기가 비면 단지 정보로 채움 (출처 표시)
+const T2 = [{ ...TITLE[0], indrAutoUtcnt: '0', oudrAutoUtcnt: '0', rideUseElvtCnt: '0' }];
+r = await fillFromAddress(env, { juso, type: '아파트' }, { fetcher: fakeFetch([], { title: T2 }), cache: memCache(), now });
+assert.deepEqual(r.answers.parking, { v: 130, src: 'apt' }); assert.deepEqual(r.answers.elevator, { v: '예', src: 'apt' });
+assert.deepEqual(checkAnswers(buildForm('내놓기', '아파트'), r.answers, {}).open.parking, { v: 130, src: 'apt' });
+// 빌라는 단지 조회 안 함
+log = [];
+await fillFromAddress(env, { juso, type: '빌라' }, { fetcher: fakeFetch(log), cache: memCache(), now });
+assert.ok(!log.some((u) => u.includes('Apt')));
+// 단지 이름: 딱 하나일 때만 고름
+assert.equal(pickKapt(APT_LIST, ['시험타워아파트']).kaptCode, 'A10000001');
+assert.equal(pickKapt([{ kaptName: '마곡엠밸리7단지' }, { kaptName: '마곡엠밸리6단지' }], ['마곡엠밸리']), null);
+assert.equal(pickKapt(APT_LIST, ['']), null);
+assert.equal(aptRows(APT_BASS).length, 1); assert.deepEqual(aptSummary({}, {}), {});
 
 // 같은 주소 다시: 보관본 사용, 바깥 조회 0번. 보관 열쇠에 주소가 보이지 않고 내용도 암호문
 log = [];

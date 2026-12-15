@@ -41,7 +41,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || '잠시 뒤 다시 해 주세요');
   return j;
 }
-const SRC = { bldg: '건축물대장', land: '토지 정보' };
+const SRC = { bldg: '건축물대장', land: '토지 정보', apt: '공동주택 정보' };
 function formBox(f) {
   if (!f) return '';
   const rows = f.list.map((a) => `<dt>${esc(a.label)}</dt><dd>${esc(a.value)}${esc(a.unit)}${a.src ? ` <span class="src">${esc(SRC[a.src] || '')}</span>` : ''}</dd>`).join('');

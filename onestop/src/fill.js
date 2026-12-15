@@ -13,7 +13,13 @@ export const VWORLD_LAND_URL = 'https://api.vworld.kr/ned/data/getLandCharacteri
 export const VWORLD_DOMAIN = 'greath-onestop.greath.workers.dev';
 export const CACHE_HOURS = 24;
 export const FILL_PER_HOUR = 20; // 한 접속(IP)당 한 시간 조회 수
-export const SRC_LABEL = { bldg: '건축물대장', land: '토지특성(국토교통부)' };
+export const SRC_LABEL = { bldg: '건축물대장', land: '토지특성(국토교통부)', apt: '공동주택 정보(국토교통부)' };
+// 공동주택(아파트 단지) 목록·기본·상세 정보. 서비스 주소는 키 없이 존재 확인함(12/15), 응답 칸 이름은 운영 반영 때 실제 응답으로 다시 확인
+export const APT_BASE = 'https://apis.data.go.kr/1613000';
+export const APT_LIST = 'AptListService4/getLegaldongAptList4';
+export const APT_BASS = 'AptBasisInfoServiceV5/getAphusBassInfoV5';
+export const APT_DTL = 'AptBasisInfoServiceV5/getAphusDtlInfoV5';
+const APT_TYPES = ['아파트'];
 const UNIT_TYPES = ['아파트', '오피스텔(주거)', '오피스텔(업무)', '빌라', '상가 점포', '사무실', '지식산업센터'];
 
 export const hourStamp = (d = new Date()) => d.toISOString().slice(0, 13); // UTC 'YYYY-MM-DDTHH'
@@ -66,6 +72,63 @@ export function landRows(j) {
   };
   walk(j);
   return found.sort((a, b) => String(b.stdrYear || '').localeCompare(String(a.stdrYear || '')));
+}
+
+// ---- 공동주택 단지 ----
+// 응답에서 kaptCode 있는 줄 꺼내기 (items.item 배열 / body.item 한 건 모두)
+export function aptRows(j) {
+  const found = [];
+  const walk = (x) => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === 'object') { if ('kaptCode' in x) found.push(x); else Object.values(x).forEach(walk); }
+  };
+  walk(j);
+  return found;
+}
+const nameKey = (s) => String(s || '').replace(/\s|아파트|APT|apt|\(.*?\)|제?\d+단지$/g, '');
+// 같은 법정동 단지 목록에서 건물 이름으로 고름. 딱 하나일 때만 (애매하면 안 씀)
+export function pickKapt(list, names) {
+  const ns = names.map(nameKey).filter((n) => n.length >= 2);
+  if (!ns.length) return null;
+  const hit = list.filter((x) => { const k = nameKey(x.kaptName); return k && ns.some((n) => k === n || k.includes(n) || n.includes(k)); });
+  const exact = hit.filter((x) => ns.includes(nameKey(x.kaptName)));
+  const pick = exact.length === 1 ? exact : hit;
+  return pick.length === 1 ? pick[0] : null;
+}
+const num = (...vs) => { for (const v of vs) { const n = Number(v); if (v !== undefined && v !== null && v !== '' && Number.isFinite(n)) return n; } return null; };
+// 기본·상세 정보 → 사무소 참고용 단지 요약 (칸 이름이 판마다 조금 달라 여러 이름을 봄)
+export function aptSummary(b = {}, d = {}) {
+  const pg = num(d.kaptdPcnt), pu = num(d.kaptdPcntu);
+  const out = {
+    name: b.kaptName || d.kaptName || null,
+    households: num(b.kaptdaCnt, b.hoCnt),
+    dong_cnt: num(b.kaptDongCnt),
+    heating: b.codeHeatNm || null,
+    corridor: b.codeHallNm || null,
+    use_date: ymd(b.kaptUsedate) || null,
+    parking: pg === null && pu === null ? null : (pg || 0) + (pu || 0),
+    elevator: num(d.kaptdEcnt),
+  };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== null && v !== ''));
+}
+async function aptCall(env, fetcher, path, params) {
+  const k = env.DATA_GO_KR_BLDG_KEY || '';
+  if (!k) throw new Error('키 없음');
+  const r = await fetcher(`${APT_BASE}/${path}?serviceKey=${k.includes('%') ? k : encodeURIComponent(k)}&${new URLSearchParams({ ...params, _type: 'json' })}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  let j; try { j = JSON.parse(await r.text()); } catch { throw new Error('응답 형식 오류'); }
+  const code = j?.response?.header?.resultCode;
+  if (code && code !== '00' && code !== '000') throw new Error(j.response.header.resultMsg || '응답 오류');
+  return aptRows(j);
+}
+// 단지 찾기 → 기본·상세. 못 찾으면 null (건축물대장 값만 씀)
+export async function aptLookup(env, { bjdCode, names }, { fetcher = fetch, cache = d1Cache(env) } = {}) {
+  const list = await cached(env, cache, ['aptlist', bjdCode], () => aptCall(env, fetcher, APT_LIST, { bjdCode, numOfRows: '300', pageNo: '1' }));
+  const hit = pickKapt(list, names);
+  if (!hit) return null;
+  const [b] = await cached(env, cache, ['aptbass', hit.kaptCode], () => aptCall(env, fetcher, APT_BASS, { kaptCode: hit.kaptCode }));
+  const [d] = await cached(env, cache, ['aptdtl', hit.kaptCode], () => aptCall(env, fetcher, APT_DTL, { kaptCode: hit.kaptCode })).catch(() => []);
+  return aptSummary(b || hit, d || {});
 }
 
 // 손님 화면에 보이는 것: 건물 이름·층·호·전용면적·사용승인 연도만. 소유자·가격 없음
@@ -141,6 +204,7 @@ export async function fillFromAddress(env, { juso, type, dong = '', ho = '' }, {
   const failed = [];
   let answers = {};
   let unit = null;
+  let apt = null;
   const g = groupOf(type);
   if (g === '토지') {
     try {
@@ -172,8 +236,20 @@ export async function fillFromAddress(env, { juso, type, dong = '', ho = '' }, {
         }
       }
     } catch (e) { failed.push({ src: 'bldg', why: e.message }); }
+    // 아파트면 공동주택 단지 정보로 주차·승강기 빈칸 보충 (대장 값이 있으면 대장 우선)
+    if (APT_TYPES.includes(type) && answers.bld_nm) {
+      try {
+        apt = await aptLookup(env, { bjdCode: key.sigunguCd + key.bjdongCd, names: [answers.bld_nm.v] }, { fetcher, cache });
+        if (apt) {
+          if (!answers.parking && apt.parking) answers.parking = { v: apt.parking, src: 'apt' };
+          // 대장에 승강기 0(자료 빠짐이 많음)인데 단지 정보엔 있으면 단지 정보로
+          if (apt.elevator != null && (!answers.elevator || (answers.elevator.v !== '예' && apt.elevator > 0))) answers.elevator = { v: apt.elevator > 0 ? '예' : '아니요', src: 'apt' };
+        } else failed.push({ src: 'apt', why: '단지를 하나로 못 찾음' });
+      } catch (e) { failed.push({ src: 'apt', why: e.message }); }
+    }
   }
   return {
+    apt,
     answers,
     show: customerShow({ answers, unit, ho: ho ? normHo(ho) : '', dong: dong ? normDong(dong) : '' }, now),
     area_m2: unit ? unit.excl_area : answers.land_area?.v ?? null,
@@ -203,6 +279,9 @@ export function mockFetcher() {
   const res = (j) => ({ ok: true, status: 200, text: async () => JSON.stringify(j), json: async () => j });
   return async (url) => {
     if (url.includes('addrLinkApi')) return res({ results: { common: { errorCode: '0' }, juso: [{ roadAddr: '서울특별시 강서구 시험로 1 (마곡동, 시험타워)', jibunAddr: '서울특별시 강서구 마곡동 777-7 시험타워', bdNm: '시험타워', admCd: '1150010500', lnbrMnnm: '777', lnbrSlno: '7', mtYn: '0' }] } });
+    if (url.includes('getLegaldongAptList4')) return res(wrap([{ kaptCode: 'A10000001', kaptName: '시험타워' }]));
+    if (url.includes('getAphusBassInfoV5')) return res({ response: { header: { resultCode: '00' }, body: { item: { kaptCode: 'A10000001', kaptName: '시험타워', kaptdaCnt: '98', kaptDongCnt: '1', codeHeatNm: '개별난방', codeHallNm: '계단식', kaptUsedate: '20150310' } } } });
+    if (url.includes('getAphusDtlInfoV5')) return res({ response: { header: { resultCode: '00' }, body: { item: { kaptCode: 'A10000001', kaptdPcnt: '20', kaptdPcntu: '110', kaptdEcnt: '2' } } } });
     if (url.includes('getBrTitleInfo')) return res(wrap([{ mainAtchGbCdNm: '주건축물', bldNm: '시험타워', dongNm: '', mainPurpsCdNm: '공동주택', grndFlrCnt: '15', ugrndFlrCnt: '2', useAprDay: '20150310', indrAutoUtcnt: '120', rideUseElvtCnt: '2', hhldCnt: '98', platArea: '1500.5', totArea: '12000' }]));
     if (url.includes('getBrExposPubuseAreaInfo')) return res(wrap(/hoNm=701(&|$)/.test(url) ? [{ hoNm: '701호', dongNm: '', exposPubuseGbCdNm: '전유', area: '84.97', flrNoNm: '7층' }] : []));
     if (url.includes('getLandCharacteristics')) return res({ landCharacteristicss: { field: [{ stdrYear: '2026', lndcgrCodeNm: '대', lndpclAr: '330.5', prposArea1Nm: '제2종일반주거지역', roadSideCodeNm: '세로한면(가)' }] } });

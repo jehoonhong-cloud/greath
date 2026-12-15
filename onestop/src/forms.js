@@ -221,7 +221,7 @@ export function checkAnswers(form, answers = {}, extraAns = {}) {
   for (const f of form.fields) {
     const raw = answers[f.key];
     const given = raw && typeof raw === 'object' ? raw.v : raw;
-    const src = raw && typeof raw === 'object' && ['bldg', 'land'].includes(raw.src) ? raw.src : 'user';
+    const src = raw && typeof raw === 'object' && ['bldg', 'land', 'apt'].includes(raw.src) ? raw.src : 'user';
     const c = cleanValue(FIELDS[f.key], given);
     if (c.err) { errs.push(c.err); continue; }
     if (c.v === null) {
