@@ -25,3 +25,4 @@ for i in $(seq 1 40); do curl -s "http://localhost:$PORT/api/map/offices" >/dev/
 node test/e2e-members.mjs "http://localhost:$PORT"
 node test/e2e-requests.mjs "http://localhost:$PORT" "$STATE"
 node test/e2e-flow.mjs "http://localhost:$PORT" "$STATE"
+node test/e2e-onestop.mjs "http://localhost:$PORT" "$STATE"

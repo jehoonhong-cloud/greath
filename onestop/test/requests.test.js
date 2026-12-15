@@ -42,4 +42,17 @@ assert.ok(!s.includes('01012345678'));
 assert.equal(await unseal(env, s), '01012345678');
 assert.equal(maskPhone('01012345678'), '010-****-5678');
 
+// 스위치가 꺼져 있으면 손님 의뢰·사무소 의뢰 길이 모두 닫힘 (DB를 건드리지 않음)
+const { handleRequestsPublic, handleOfficeRequests, requestsOn } = await import('../src/requests.js');
+for (const off of [{}, { MEMBERS_ON: 'on' }, { REQUESTS_ON: 'on' }]) {
+  assert.equal(requestsOn(off), false);
+  for (const path of ['/api/req/meta', '/api/req', '/api/req/phone/start']) {
+    const r = await handleRequestsPublic(new Request('http://x' + path, { method: 'POST' }), off, new URL('http://x' + path));
+    assert.equal(r.status, 404, path);
+  }
+  const o = await handleOfficeRequests(new Request('http://x/api/office/requests'), off, new URL('http://x/api/office/requests'), { role: 'admin', office_id: 1 });
+  assert.equal(o.status, 404);
+}
+assert.equal(await handleRequestsPublic(new Request('http://x/api/map/offices'), {}, new URL('http://x/api/map/offices')), null);
+
 console.log('requests tests ok');

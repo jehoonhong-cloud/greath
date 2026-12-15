@@ -4,7 +4,7 @@ import { PROPERTY_TYPES, DEAL_TYPES, distanceM } from './maplib.js';
 import { membersOn, memberOfficeIds, adminOfficeId, sha256, normPhone, officeInfo } from './members.js';
 import {
   KINDS, MOVE_IN, MAX_OFFICES, REQUEST_DAYS, CONSENT_VERSION, CONSENT_TEXT, AI_NOTICE, PRICE_REFUSAL, BLOCKED_INPUT,
-  FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, unseal, maskPhone, CONTACT_CONSENT_TEXT,
+  FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, unseal, maskPhone, CONTACT_CONSENT_TEXT, DB_CONSENT_TEXT,
 } from './reqlib.js';
 
 const json = (data, status = 200) =>
@@ -58,12 +58,12 @@ async function officeContact(env, officeId) {
 }
 
 // AI 도움말: 가격 질문·연락처는 AI에 보내지 않음. 키가 없으면 정해진 도움말
-async function helpAnswer(env, field, question) {
+async function helpAnswer(env, field, question, aiAllowed = true) {
   const q = String(question || '').trim().slice(0, 200);
   if (q && hasContact(q)) return { answer: BLOCKED_INPUT, source: 'blocked', keep: false };
   if (q && isPriceQuestion(q)) return { answer: PRICE_REFUSAL, source: 'rule', keep: true, q };
   const base = FIELD_HELP[field] || '칸마다 옆의 물음표를 누르면 채우는 법을 알려 드려요.';
-  if (!q || !env.ANTHROPIC_API_KEY) return { answer: base, source: 'fixed', keep: !!q, q };
+  if (!q || !env.ANTHROPIC_API_KEY || !aiAllowed) return { answer: base, source: 'fixed', keep: !!q, q };
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -124,10 +124,13 @@ export async function handleRequestsPublic(req, env, url) {
   }
   if (p === '/api/req/help' && req.method === 'POST') {
     const b = await req.json();
-    const a = await helpAnswer(env, String(b.field || ''), b.question);
+    const iph = await sha256('ip:' + ip(req));
+    const used = await env.DB.prepare(`SELECT COUNT(*) AS n FROM help_logs WHERE ip_hash = ? AND source = 'ai' AND created_at > datetime('now', '-1 day')`)
+      .bind(iph).first();
+    const a = await helpAnswer(env, String(b.field || ''), b.question, (used?.n || 0) < 20);
     if (a.keep && a.q) {
-      await env.DB.prepare('INSERT INTO help_logs (field, question, answer, source) VALUES (?, ?, ?, ?)')
-        .bind(String(b.field || '').slice(0, 30), a.q, a.answer, a.source).run();
+      await env.DB.prepare('INSERT INTO help_logs (field, question, answer, source, ip_hash) VALUES (?, ?, ?, ?, ?)')
+        .bind(String(b.field || '').slice(0, 30), a.q, a.answer, a.source, iph).run();
     }
     return json({ answer: a.answer, source: a.source });
   }
@@ -221,7 +224,9 @@ export async function handleRequestsPublic(req, env, url) {
     for (const x of d) {
       if (x.status === '선택됨') { const c = await officeContact(env, x.office_id); x.contact = { name: c.name, tel: c.tel, addr: c.addr }; }
     }
-    return json({ request: { ...officeView(row), status: row.status }, offices: d, contact_consent_text: CONTACT_CONSENT_TEXT });
+    const dbc = await hasDbConsent(env, row.id, d.find((x) => x.status === '선택됨')?.office_id);
+    return json({ request: { ...officeView(row), status: row.status }, offices: d, contact_consent_text: CONTACT_CONSENT_TEXT,
+      db_consent_text: DB_CONSENT_TEXT, db_consent: dbc, can_db_consent: row.kind === '내놓기' && row.status === '만남 확정' && !dbc });
   }
   if (p === '/api/req/choose' && req.method === 'POST') {
     const b = await req.json();
@@ -248,6 +253,22 @@ export async function handleRequestsPublic(req, env, url) {
     if (priv) await sendSms(env, await unseal(env, priv.phone_enc), `[그레이트에이치] ${c.name}와 ${d.slot}에 만나기로 했어요. 전화 ${c.tel || ''}`, '만남 확정');
     return json({ ok: true, office: { name: c.name, tel: c.tel, addr: c.addr }, slot: d.slot });
   }
+  // (4번) 내놓기 손님: 만날 사무소가 고객 장부·광고 준비에 쓰는 데 따로 동의
+  if (p === '/api/req/consent-db' && req.method === 'POST') {
+    const b = await req.json();
+    const row = await requestByToken(env, b.t);
+    if (!row) return json({ error: '링크가 맞지 않거나 기간이 끝났어요' }, 404);
+    if (row.kind !== '내놓기' || row.status !== '만남 확정') return json({ error: '사무소와 만나기로 한 내놓기 의뢰만 동의할 수 있어요' }, 400);
+    if (!b.consent_db) return json({ error: '동의 칸을 체크해 주세요' }, 400);
+    const chosen = await env.DB.prepare(`SELECT office_id FROM deliveries WHERE request_id = ? AND status = '선택됨'`).bind(row.id).first();
+    if (!chosen) return json({ error: '만날 사무소가 없어요' }, 400);
+    if (!(await hasDbConsent(env, row.id, chosen.office_id))) {
+      await env.DB.prepare(`INSERT INTO consents (subject, request_id, office_id, kind, version) VALUES ('손님', ?, ?, '고객 DB·광고 준비', ?)`)
+        .bind(row.id, chosen.office_id, CONSENT_VERSION).run();
+      await notifyOffice(env, chosen.office_id, '[그레이트에이치] 손님이 물건을 고객 장부에 올리는 데 동의했어요. 원스톱에서 가져올 수 있어요.', 'DB 동의');
+    }
+    return json({ ok: true });
+  }
   if (p === '/api/req/cancel' && req.method === 'POST') {
     const b = await req.json();
     const row = await requestByToken(env, b.t);
@@ -258,6 +279,12 @@ export async function handleRequestsPublic(req, env, url) {
     return json({ ok: true });
   }
   return json({ error: 'not found' }, 404);
+}
+
+async function hasDbConsent(env, requestId, officeId) {
+  if (!officeId) return false;
+  return !!(await env.DB.prepare(`SELECT 1 FROM consents WHERE request_id = ? AND office_id = ? AND kind = '고객 DB·광고 준비'`)
+    .bind(requestId, officeId).first());
 }
 
 async function requestByToken(env, t) {
@@ -283,6 +310,9 @@ export async function purgeExpired(env) {
     env.DB.prepare(`DELETE FROM phone_codes WHERE created_at < datetime('now', '-1 day')`),
     env.DB.prepare(`DELETE FROM sms_outbox WHERE created_at < datetime('now', '-1 day')`),
     env.DB.prepare(`DELETE FROM help_logs WHERE created_at < datetime('now', ?)`).bind(`-${keepDays(env)} days`),
+    env.DB.prepare(`DELETE FROM member_sessions WHERE expires_at < datetime('now')`),
+    // 승인·거절 안 된 채 30일 지난 가입 서류 사진도 지움
+    env.DB.prepare(`DELETE FROM member_docs WHERE created_at < datetime('now', '-30 days')`),
   ]);
   return due.length;
 }
@@ -307,21 +337,55 @@ export async function handleOfficeRequests(req, env, url, who) {
   if (!who.office_id) return json({ error: '사무소가 정해지지 않았어요' }, 400);
   if (url.pathname === '/api/office/requests' && req.method === 'GET') {
     const rows = (await env.DB.prepare(
-      `SELECT d.id AS delivery_id, d.status AS my_status, d.slot AS my_slot, d.note AS my_note, d.sent_at, r.*
+      `SELECT d.id AS delivery_id, d.status AS my_status, d.slot AS my_slot, d.note AS my_note, d.sent_at, d.imported_property_id, r.*
          FROM deliveries d JOIN requests r ON r.id = d.request_id
         WHERE d.office_id = ? ORDER BY d.id DESC LIMIT 100`,
     ).bind(who.office_id).all()).results;
     const out = [];
     for (const r of rows) {
-      const v = { ...officeView(r), status: r.status, delivery_id: r.delivery_id, my_status: r.my_status, my_slot: r.my_slot, my_note: r.my_note };
+      const v = { ...officeView(r), status: r.status, delivery_id: r.delivery_id, my_status: r.my_status, my_slot: r.my_slot, my_note: r.my_note,
+        imported_property_id: r.imported_property_id > 0 ? r.imported_property_id : null };
       // 손님이 이 사무소를 고르고 연락처 전달에 동의한 뒤에만 번호·물건 주소가 보임
       if (r.my_status === '선택됨' && r.status === '만남 확정') {
         const priv = await env.DB.prepare('SELECT phone_enc, addr_enc FROM request_private WHERE request_id = ?').bind(r.id).first();
         if (priv) v.customer = { phone: await unseal(env, priv.phone_enc), addr: await unseal(env, priv.addr_enc) };
+        v.db_consent = await hasDbConsent(env, r.id, who.office_id);
       }
       out.push(v);
     }
     return json(out);
+  }
+  // (4번) 손님이 고객 DB·광고 준비에 동의한 내놓기 의뢰 → 이 사무소 원스톱 매물로 한 번 가져오기
+  const im = url.pathname.match(/^\/api\/office\/requests\/(\d+)\/import$/);
+  if (im && req.method === 'POST') {
+    const d = await env.DB.prepare(
+      `SELECT d.*, r.kind, r.status AS rstatus, r.deal_type, r.price_min, r.price_max, r.monthly_max
+         FROM deliveries d JOIN requests r ON r.id = d.request_id WHERE d.id = ? AND d.office_id = ?`,
+    ).bind(Number(im[1]), who.office_id).first();
+    if (!d) return json({ error: '의뢰를 찾을 수 없어요' }, 404);
+    if (d.status !== '선택됨' || d.rstatus !== '만남 확정' || d.kind !== '내놓기') return json({ error: '만나기로 한 내놓기 의뢰만 가져올 수 있어요' }, 400);
+    if (!(await hasDbConsent(env, d.request_id, who.office_id))) return json({ error: '손님이 고객 장부 등록에 아직 동의하지 않았어요' }, 403);
+    const priv = await env.DB.prepare('SELECT phone_enc, addr_enc FROM request_private WHERE request_id = ?').bind(d.request_id).first();
+    if (!priv) return json({ error: '기한이 지나 손님 정보가 지워졌어요' }, 409);
+    const lock = await env.DB.prepare('UPDATE deliveries SET imported_property_id = -1 WHERE id = ? AND imported_property_id IS NULL').bind(d.id).run();
+    if (lock.meta.changes !== 1) return json({ error: '이미 가져왔어요' }, 409);
+    try {
+    const phone = await unseal(env, priv.phone_enc);
+    await env.DB.prepare(
+      `INSERT INTO customers (office_id, name, phone, consent_at, consent_note) VALUES (?, ?, ?, datetime('now'), ?)
+       ON CONFLICT(office_id, phone) DO UPDATE SET consent_at = excluded.consent_at, consent_note = excluded.consent_note`,
+    ).bind(who.office_id, `AI 비서 손님 #${d.request_id}`, phone, `AI 비서 의뢰 #${d.request_id}: 고객 장부·광고 준비 동의 (${CONSENT_VERSION})`).run();
+    const cust = await env.DB.prepare('SELECT id FROM customers WHERE office_id = ? AND phone = ?').bind(who.office_id, phone).first();
+    const res = await env.DB.prepare(
+      `INSERT INTO properties (office_id, customer_id, road_addr, deal_type, price, monthly_rent) VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(who.office_id, cust.id, await unseal(env, priv.addr_enc), d.deal_type, d.price_max ?? d.price_min, d.monthly_max).run();
+    const pid = res.meta.last_row_id;
+    await env.DB.prepare('UPDATE deliveries SET imported_property_id = ? WHERE id = ?').bind(pid, d.id).run();
+    return json({ ok: true, property_id: pid, customer_id: cust.id });
+    } catch (e) {
+      await env.DB.prepare('UPDATE deliveries SET imported_property_id = NULL WHERE id = ? AND imported_property_id = -1').bind(d.id).run();
+      throw e;
+    }
   }
   const m = url.pathname.match(/^\/api\/office\/requests\/(\d+)\/answer$/);
   if (m && req.method === 'POST') {

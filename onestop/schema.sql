@@ -258,6 +258,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   sent_at     TEXT, answered_at TEXT,
   slot        TEXT,                          -- 사무소가 고른 방문 시간
   note        TEXT,
+  imported_property_id INTEGER,              -- (4번) 손님 동의 뒤 원스톱 매물로 가져온 번호
   UNIQUE (request_id, office_id)
 );
 CREATE INDEX IF NOT EXISTS ix_deliveries_office ON deliveries(office_id, status);
@@ -294,5 +295,6 @@ CREATE TABLE IF NOT EXISTS help_logs (
   question   TEXT,
   answer     TEXT,
   source     TEXT,
+  ip_hash    TEXT,                       -- AI 요금 막기: 접속 주소마다 하루 20번까지만 AI 답
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

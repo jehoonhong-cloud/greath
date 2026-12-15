@@ -50,6 +50,8 @@ async function load() {
   <section><h2>사무소 답</h2>
     ${j.offices.map((o) => office(o, q.status)).join('')}
     ${q.status === '접수' && j.offices.some((o) => o.status === '수락') ? `<label class="chk"><input id="cc" type="checkbox"><span>${esc(j.contact_consent_text)}</span></label><div class="err" id="err"></div>` : ''}
+    ${j.can_db_consent ? `<label class="chk"><input id="dbc" type="checkbox"><span>${esc(j.db_consent_text)}</span></label><button class="pick" onclick="consentDb()">동의하기 (선택)</button><div class="err" id="err2"></div>` : ''}
+    ${j.db_consent ? '<p class="note">만나기로 한 사무소가 물건을 고객 장부에 올리는 데 동의하셨어요.</p>' : ''}
     <p class="note">사무소가 수락하면 여기서 만날 사무소를 고르실 수 있어요. 고르고 동의하시기 전에는 어느 사무소도 전화번호를 볼 수 없어요. 아무도 만나지 않으면 기한이 지나 모두 지워요.</p>
     <button onclick="cancelReq()">의뢰 취소하고 지우기</button>
   </section>`;
@@ -68,6 +70,12 @@ async function choose(id) {
   const r = await fetch('/api/req/choose', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ t, office_id: id, consent_contact: true }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { document.getElementById('err').textContent = j.error || '잠시 뒤 다시 해 주세요'; return; }
+  location.reload();
+}
+async function consentDb() {
+  if (!document.getElementById('dbc').checked) { document.getElementById('err2').textContent = '동의 칸을 체크해 주세요'; return; }
+  const r = await fetch('/api/req/consent-db', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ t, consent_db: true }) });
+  if (!r.ok) { document.getElementById('err2').textContent = (await r.json().catch(() => ({}))).error || '잠시 뒤 다시 해 주세요'; return; }
   location.reload();
 }
 async function cancelReq() {

@@ -48,6 +48,9 @@ function card(q) {
     <dt>방문 희망</dt><dd>${slots.map(esc).join('<br>') || '-'}</dd><dt>손님 말</dt><dd>${esc(q.memo || '')}</dd>
     ${q.my_slot ? `<dt>약속</dt><dd>${esc(q.my_slot)}</dd>` : ''}</dl>
   ${q.customer ? `<div class="cust">손님 번호 <b>${esc(q.customer.phone)}</b>${q.customer.addr ? `<br>물건 주소 ${esc(q.customer.addr)}` : ''}</div>` : ''}
+  ${q.imported_property_id ? '<p class="note">원스톱 매물로 가져왔어요. <a href="/">매물 정리로 가기</a></p>'
+    : q.db_consent ? `<button onclick="importIt(${q.delivery_id})">원스톱 매물로 가져오기</button><div class="err" id="err-${q.delivery_id}"></div>`
+    : (q.customer && q.kind === '내놓기') ? '<p class="note">손님이 고객 장부 등록에 동의하면 원스톱 매물로 가져올 수 있어요.</p>' : ''}
   ${q.my_status === '전달' && q.status === '접수' ? `
     <select id="slot-${q.delivery_id}">${slots.map((s) => `<option>${esc(s)}</option>`).join('')}</select>
     <input id="note-${q.delivery_id}" maxlength="200" placeholder="손님께 전할 한마디 (연락처는 쓰지 말아 주세요)">
@@ -57,6 +60,10 @@ function card(q) {
 }
 async function answer(id, decision) {
   try { await api(`/api/office/requests/${id}/answer`, { decision, slot: document.getElementById('slot-' + id).value, note: document.getElementById('note-' + id).value }); load(); }
+  catch (e) { document.getElementById('err-' + id).textContent = e.message; }
+}
+async function importIt(id) {
+  try { await api(`/api/office/requests/${id}/import`, {}); load(); }
   catch (e) { document.getElementById('err-' + id).textContent = e.message; }
 }
 async function load() {
