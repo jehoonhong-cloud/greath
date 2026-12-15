@@ -133,7 +133,10 @@ export async function geocodeMissing(env, limit = 40) {
   ).bind(limit).all();
   let ok = 0;
   const failed = [];
-  for (const o of r.results) {
+  // 도로명주소 API는 짧은 시간에 연달아 부르면 거절해요 ("짧은 시간동안 다량의 주소검색 요청") → 호출 사이에 쉬기
+  const gap = Number(env.JUSO_COORD_GAP_MS || 400);
+  for (const [i, o] of r.results.entries()) {
+    if (i > 0 && gap > 0) await new Promise((wake) => setTimeout(wake, gap));
     try {
       const res = await fetch(`${JUSO_COORD_URL}?${coordParams(o, env.JUSO_COORD_KEY)}`);
       const j = await res.json();
