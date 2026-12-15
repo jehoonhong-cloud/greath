@@ -5,7 +5,7 @@ import {
 } from './lib.js';
 import { handleMapPublic, handleMapAdmin, scheduled } from './map.js';
 import { whoIs, officeInfo, handleMembersPublic, handleMembersAdmin } from './members.js';
-import { handleRequestsPublic, handleRequestsAdmin, purgeExpired } from './requests.js';
+import { handleRequestsPublic, handleRequestsAdmin, handleOfficeRequests, purgeExpired, requestsOn } from './requests.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -208,12 +208,14 @@ export default {
     try {
       if (url.pathname === '/api/me' && req.method === 'GET') {
         const off = await officeInfo(env, who);
-        return json({ role: who.role, office_id: who.office_id, office_name: off.name || '' });
+        return json({ role: who.role, office_id: who.office_id, office_name: off.name || '', requests_on: requestsOn(env) });
       }
       const ma = await handleMembersAdmin(req, env, url, who);
       if (ma) return ma;
       const ra = await handleRequestsAdmin(req, env, url, who);
       if (ra) return ra;
+      const orq = await handleOfficeRequests(req, env, url, who);
+      if (orq) return orq;
       if (url.pathname.startsWith('/api/map/')) {
         // 지도 관리(목록 갱신·광고·후기)는 관리자만
         if (who.role !== 'admin') return json({ error: '관리자만 쓸 수 있어요' }, 403);

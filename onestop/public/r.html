@@ -16,6 +16,8 @@
   dl { display:grid; grid-template-columns:90px 1fr; gap:4px 8px; font-size:14px; margin:0; } dt { color:#666; }
   .office { padding:10px 0; border-top:1px solid var(--line); font-size:14px; display:flex; justify-content:space-between; }
   .st { color:#666; } .note { font-size:13px; color:#666; line-height:1.6; }
+  button.pick { border-color:var(--navy); color:#fff; background:var(--navy); width:100%; margin-top:6px; }
+  .chk { display:flex; gap:8px; font-size:14px; margin-top:12px; } .err { color:var(--red); font-size:14px; }
   button { font:inherit; padding:10px 14px; border:1px solid var(--red); border-radius:8px; background:#fff; color:var(--red); cursor:pointer; margin-top:12px; }
 </style>
 </head>
@@ -46,10 +48,27 @@ async function load() {
     <dt>상태</dt><dd>${esc(q.status)} · ${esc(String(q.expires_at).slice(0, 10))}까지</dd>
   </dl></section>
   <section><h2>사무소 답</h2>
-    ${j.offices.map((o) => `<div class="office"><span>${esc(o.name)}</span><span class="st">${esc(o.status === '전달 전' ? '전달 준비 중' : o.status)}${o.slot ? ' · ' + esc(o.slot) : ''}</span></div>`).join('')}
+    ${j.offices.map((o) => office(o, q.status)).join('')}
+    ${q.status === '접수' && j.offices.some((o) => o.status === '수락') ? `<label class="chk"><input id="cc" type="checkbox"><span>${esc(j.contact_consent_text)}</span></label><div class="err" id="err"></div>` : ''}
     <p class="note">사무소가 수락하면 여기서 만날 사무소를 고르실 수 있어요. 고르고 동의하시기 전에는 어느 사무소도 전화번호를 볼 수 없어요. 아무도 만나지 않으면 기한이 지나 모두 지워요.</p>
     <button onclick="cancelReq()">의뢰 취소하고 지우기</button>
   </section>`;
+}
+const ST = { '전달 전': '전달 준비 중', '전달': '답 기다리는 중', '수락': '수락', '거절': '거절', '선택됨': '만나기로 함', '안 고름': '고르지 않음', '만료': '기한 지남' };
+function office(o, rs) {
+  let h = `<div class="office"><span>${esc(o.name)}</span><span class="st">${esc(ST[o.status] || o.status)}${o.slot ? ' · ' + esc(o.slot) : ''}</span></div>`;
+  if (o.note) h += `<p class="note">사무소 한마디: ${esc(o.note)}</p>`;
+  if (o.status === '수락' && rs === '접수') h += `<button class="pick" onclick="choose(${o.office_id})">이 사무소와 ${esc(o.slot)}에 만나기</button>`;
+  if (o.contact) h += `<p class="note">전화 ${esc(o.contact.tel || '')} · ${esc(o.contact.addr || '')}</p>`;
+  return h;
+}
+async function choose(id) {
+  const cc = document.getElementById('cc');
+  if (!cc || !cc.checked) { document.getElementById('err').textContent = '연락처 전달에 동의해 주세요'; return; }
+  const r = await fetch('/api/req/choose', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ t, office_id: id, consent_contact: true }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { document.getElementById('err').textContent = j.error || '잠시 뒤 다시 해 주세요'; return; }
+  location.reload();
 }
 async function cancelReq() {
   if (!confirm('의뢰를 취소하고 적으신 내용을 지울까요?')) return;

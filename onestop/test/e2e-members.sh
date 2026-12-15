@@ -24,3 +24,4 @@ trap 'kill $DEV 2>/dev/null' EXIT
 for i in $(seq 1 40); do curl -s "http://localhost:$PORT/api/map/offices" >/dev/null 2>&1 && break; sleep 0.5; done
 node test/e2e-members.mjs "http://localhost:$PORT"
 node test/e2e-requests.mjs "http://localhost:$PORT" "$STATE"
+node test/e2e-flow.mjs "http://localhost:$PORT" "$STATE"

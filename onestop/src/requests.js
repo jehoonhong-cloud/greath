@@ -1,10 +1,10 @@
 // 손님 의뢰 (2번 작업): 휴대폰 인증 → 의뢰 양식·동의 → 가입 사무소 1~3곳 고르기 → 일회용 결과 링크
 // REQUESTS_ON=on 이고 MEMBERS_ON=on 일 때만 열림. 문자는 SMS_MODE=mock(기본)이면 실제로 보내지 않고 sms_outbox에만 남김.
 import { PROPERTY_TYPES, DEAL_TYPES, distanceM } from './maplib.js';
-import { membersOn, memberOfficeIds, adminOfficeId, sha256, normPhone } from './members.js';
+import { membersOn, memberOfficeIds, adminOfficeId, sha256, normPhone, officeInfo } from './members.js';
 import {
   KINDS, MOVE_IN, MAX_OFFICES, REQUEST_DAYS, CONSENT_VERSION, CONSENT_TEXT, AI_NOTICE, PRICE_REFUSAL, BLOCKED_INPUT,
-  FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, maskPhone,
+  FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, unseal, maskPhone, CONTACT_CONSENT_TEXT,
 } from './reqlib.js';
 
 const json = (data, status = 200) =>
@@ -46,6 +46,15 @@ export async function nearbyMembers(env, gu, dong) {
 export async function sendSms(env, phone, body, kind) {
   if ((env.SMS_MODE || 'mock') !== 'mock') throw new Error('실제 문자 발송은 아직 연결 전이에요');
   await env.DB.prepare('INSERT INTO sms_outbox (to_masked, body, kind) VALUES (?, ?, ?)').bind(maskPhone(normPhone(phone)), body, kind).run();
+}
+
+// 사무소 알림: 방식(이메일+웹푸시 / 문자)은 사용자가 정한 뒤 붙임. 지금은 모의 문자함에 사무소 번호로만 남김
+export async function notifyOffice(env, officeId, body, kind) {
+  await env.DB.prepare('INSERT INTO sms_outbox (to_masked, body, kind) VALUES (?, ?, ?)').bind(`사무소 #${officeId}`, body, kind).run();
+}
+async function officeContact(env, officeId) {
+  const own = await adminOfficeId(env).catch(() => null);
+  return officeInfo(env, { role: own === officeId ? 'admin' : 'member', office_id: officeId });
 }
 
 // AI 도움말: 가격 질문·연락처는 AI에 보내지 않음. 키가 없으면 정해진 도움말
@@ -192,8 +201,12 @@ export async function handleRequestsPublic(req, env, url) {
         .bind(id, await seal(env, normPhone(b.phone)), await seal(env, r.addr)),
       env.DB.prepare(`INSERT INTO consents (subject, request_id, kind, version) VALUES ('손님', ?, '수집·이용', ?)`).bind(id, CONSENT_VERSION),
       env.DB.prepare('UPDATE phone_codes SET used = 1 WHERE id = ?').bind(v.id),
-      ...r.offices.map((oid) => env.DB.prepare(`INSERT INTO deliveries (request_id, office_id) VALUES (?, ?)`).bind(id, oid)),
+      ...r.offices.map((oid) => env.DB.prepare(
+        `INSERT INTO deliveries (request_id, office_id, status, sent_at) VALUES (?, ?, '전달', datetime('now'))`).bind(id, oid)),
     ]);
+    for (const oid of r.offices) {
+      await notifyOffice(env, oid, `[그레이트에이치] 새 손님 의뢰: ${r.dong} ${r.property_type} ${r.deal_type} (${r.kind}). 원스톱에서 수락·거절해 주세요.`, '새 의뢰');
+    }
     const link = `${url.origin}/r.html?t=${token}`;
     await sendSms(env, b.phone, `[그레이트에이치] 의뢰가 접수됐어요. 사무소 답은 여기서 보세요: ${link}`, '접수');
     return json({ ok: true, id, result_token: token, result_url: link });
@@ -202,16 +215,46 @@ export async function handleRequestsPublic(req, env, url) {
   if (p === '/api/req/result' && req.method === 'GET') {
     const row = await requestByToken(env, url.searchParams.get('t'));
     if (!row) return json({ error: '링크가 맞지 않거나 기간이 끝났어요' }, 404);
-    const d = await env.DB.prepare(
-      `SELECT d.office_id, o.name, d.status, d.slot FROM deliveries d JOIN offices o ON o.id = d.office_id WHERE d.request_id = ? ORDER BY d.id`,
-    ).bind(row.id).all();
-    return json({ request: { ...officeView(row), status: row.status }, offices: d.results });
+    const d = (await env.DB.prepare(
+      `SELECT d.office_id, o.name, d.status, d.slot, d.note FROM deliveries d JOIN offices o ON o.id = d.office_id WHERE d.request_id = ? ORDER BY d.id`,
+    ).bind(row.id).all()).results;
+    for (const x of d) {
+      if (x.status === '선택됨') { const c = await officeContact(env, x.office_id); x.contact = { name: c.name, tel: c.tel, addr: c.addr }; }
+    }
+    return json({ request: { ...officeView(row), status: row.status }, offices: d, contact_consent_text: CONTACT_CONSENT_TEXT });
+  }
+  if (p === '/api/req/choose' && req.method === 'POST') {
+    const b = await req.json();
+    const row = await requestByToken(env, b.t);
+    if (!row) return json({ error: '링크가 맞지 않거나 기간이 끝났어요' }, 404);
+    if (!b.consent_contact) return json({ error: '연락처 전달에 동의해 주세요' }, 400);
+    const d = await env.DB.prepare(`SELECT * FROM deliveries WHERE request_id = ? AND office_id = ? AND status = '수락'`)
+      .bind(row.id, Number(b.office_id)).first();
+    if (!d) return json({ error: '수락한 사무소만 고를 수 있어요' }, 400);
+    // 한 의뢰에 확정은 한 번만 (동시에 눌러도 하나만 통과)
+    const upd = await env.DB.prepare(
+      `UPDATE requests SET status = '만남 확정', expires_at = datetime(max(datetime('now'), ?), '+7 days') WHERE id = ? AND status = '접수'`,
+    ).bind(`${d.slot.slice(0, 10)} 23:59:59`, row.id).run();
+    if (upd.meta.changes !== 1) return json({ error: '이미 만날 사무소를 고르셨어요' }, 409);
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE deliveries SET status = '선택됨', answered_at = COALESCE(answered_at, datetime('now')) WHERE id = ?`).bind(d.id),
+      env.DB.prepare(`UPDATE deliveries SET status = '안 고름' WHERE request_id = ? AND id <> ? AND status IN ('전달', '수락')`).bind(row.id, d.id),
+      env.DB.prepare(`INSERT INTO consents (subject, request_id, office_id, kind, version) VALUES ('손님', ?, ?, '연락처 전달', ?)`)
+        .bind(row.id, d.office_id, CONSENT_VERSION),
+    ]);
+    const c = await officeContact(env, d.office_id);
+    const priv = await env.DB.prepare('SELECT phone_enc FROM request_private WHERE request_id = ?').bind(row.id).first();
+    await notifyOffice(env, d.office_id, `[그레이트에이치] 손님이 만나기로 했어요: ${d.slot}. 원스톱에서 연락처를 확인해 주세요.`, '만남 확정');
+    if (priv) await sendSms(env, await unseal(env, priv.phone_enc), `[그레이트에이치] ${c.name}와 ${d.slot}에 만나기로 했어요. 전화 ${c.tel || ''}`, '만남 확정');
+    return json({ ok: true, office: { name: c.name, tel: c.tel, addr: c.addr }, slot: d.slot });
   }
   if (p === '/api/req/cancel' && req.method === 'POST') {
     const b = await req.json();
     const row = await requestByToken(env, b.t);
     if (!row) return json({ error: '링크가 맞지 않거나 기간이 끝났어요' }, 404);
+    const chosen = await env.DB.prepare(`SELECT office_id, slot FROM deliveries WHERE request_id = ? AND status = '선택됨'`).bind(row.id).first();
     await purgeRequest(env, row.id, '취소');
+    if (chosen) await notifyOffice(env, chosen.office_id, `[그레이트에이치] 손님이 ${chosen.slot} 약속을 취소했어요.`, '취소');
     return json({ ok: true });
   }
   return json({ error: 'not found' }, 404);
@@ -219,7 +262,7 @@ export async function handleRequestsPublic(req, env, url) {
 
 async function requestByToken(env, t) {
   if (!t || !/^[0-9a-f]{48}$/.test(t)) return null;
-  return env.DB.prepare(`SELECT * FROM requests WHERE result_hash = ? AND status IN ('접수', '만남 확정')`).bind(await sha256(t)).first();
+  return env.DB.prepare(`SELECT * FROM requests WHERE result_hash = ? AND status IN ('접수', '만남 확정') AND expires_at > datetime('now')`).bind(await sha256(t)).first();
 }
 
 // 의뢰를 끝내며 개인정보를 지움: 연락처·주소·메모·방문 시간. 통계용 칸(구·동·종류·거래)만 남김
@@ -228,14 +271,14 @@ export async function purgeRequest(env, id, status) {
     env.DB.prepare('DELETE FROM request_private WHERE request_id = ?').bind(id),
     env.DB.prepare(`UPDATE requests SET status = ?, memo = NULL, slots = '[]', phone_hash = 'deleted', result_hash = 'deleted-' || id,
                       price_min = NULL, price_max = NULL, monthly_max = NULL, area_min = NULL, area_max = NULL WHERE id = ?`).bind(status, id),
-    env.DB.prepare(`UPDATE deliveries SET status = CASE WHEN status IN ('전달 전', '전달') THEN '만료' ELSE status END, slot = NULL WHERE request_id = ?`).bind(id),
+    env.DB.prepare(`UPDATE deliveries SET status = CASE WHEN status IN ('전달 전', '전달', '수락') THEN '만료' ELSE status END, note = NULL WHERE request_id = ?`).bind(id),
   ]);
 }
 
 // 15분마다: 7일 지난 의뢰 파기, 인증번호·모의 문자·도움말 기록 정리
 export async function purgeExpired(env) {
-  const due = (await env.DB.prepare(`SELECT id FROM requests WHERE status = '접수' AND expires_at < datetime('now') LIMIT 200`).all()).results;
-  for (const r of due) await purgeRequest(env, r.id, '만료');
+  const due = (await env.DB.prepare(`SELECT id, status FROM requests WHERE status IN ('접수', '만남 확정') AND expires_at < datetime('now') LIMIT 200`).all()).results;
+  for (const r of due) await purgeRequest(env, r.id, r.status === '만남 확정' ? '끝남' : '만료');
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM phone_codes WHERE created_at < datetime('now', '-1 day')`),
     env.DB.prepare(`DELETE FROM sms_outbox WHERE created_at < datetime('now', '-1 day')`),
@@ -253,6 +296,62 @@ export async function handleRequestsAdmin(req, env, url, who) {
   }
   if (url.pathname === '/api/admin/req/purge' && req.method === 'POST') {
     return json({ purged: await purgeExpired(env) });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+// ---- 중개사(회원·관리자 사무소): 받은 의뢰 보기, 수락(시간 고르기)·거절 ----
+export async function handleOfficeRequests(req, env, url, who) {
+  if (!url.pathname.startsWith('/api/office/requests')) return null;
+  if (!requestsOn(env)) return json({ error: 'not found' }, 404);
+  if (!who.office_id) return json({ error: '사무소가 정해지지 않았어요' }, 400);
+  if (url.pathname === '/api/office/requests' && req.method === 'GET') {
+    const rows = (await env.DB.prepare(
+      `SELECT d.id AS delivery_id, d.status AS my_status, d.slot AS my_slot, d.note AS my_note, d.sent_at, r.*
+         FROM deliveries d JOIN requests r ON r.id = d.request_id
+        WHERE d.office_id = ? ORDER BY d.id DESC LIMIT 100`,
+    ).bind(who.office_id).all()).results;
+    const out = [];
+    for (const r of rows) {
+      const v = { ...officeView(r), status: r.status, delivery_id: r.delivery_id, my_status: r.my_status, my_slot: r.my_slot, my_note: r.my_note };
+      // 손님이 이 사무소를 고르고 연락처 전달에 동의한 뒤에만 번호·물건 주소가 보임
+      if (r.my_status === '선택됨' && r.status === '만남 확정') {
+        const priv = await env.DB.prepare('SELECT phone_enc, addr_enc FROM request_private WHERE request_id = ?').bind(r.id).first();
+        if (priv) v.customer = { phone: await unseal(env, priv.phone_enc), addr: await unseal(env, priv.addr_enc) };
+      }
+      out.push(v);
+    }
+    return json(out);
+  }
+  const m = url.pathname.match(/^\/api\/office\/requests\/(\d+)\/answer$/);
+  if (m && req.method === 'POST') {
+    const b = await req.json();
+    const d = await env.DB.prepare(
+      `SELECT d.*, r.slots, r.status AS rstatus, r.expires_at > datetime('now') AS live FROM deliveries d JOIN requests r ON r.id = d.request_id
+        WHERE d.id = ? AND d.office_id = ?`,
+    ).bind(Number(m[1]), who.office_id).first();
+    if (!d) return json({ error: '의뢰를 찾을 수 없어요' }, 404);
+    if (d.rstatus !== '접수' || !d.live) return json({ error: '이미 끝난 의뢰예요' }, 409);
+    if (!['수락', '거절'].includes(b.decision)) return json({ error: '수락·거절을 골라 주세요' }, 400);
+    const note = String(b.note || '').trim().slice(0, 200);
+    if (hasContact(note)) return json({ error: '메모에 연락처·주소는 쓸 수 없어요. 만나기로 정해지면 손님 번호가 보여요.' }, 400);
+    let slot = null;
+    if (b.decision === '수락') {
+      const slots = JSON.parse(d.slots || '[]').map((x) => `${x.date} ${x.time}`);
+      if (!slots.includes(b.slot)) return json({ error: '손님이 고른 시간 중 하나를 골라 주세요' }, 400);
+      slot = b.slot;
+    }
+    // 답은 한 번만 (두 번 눌러도 하나만)
+    const upd = await env.DB.prepare(
+      `UPDATE deliveries SET status = ?, slot = ?, note = ?, answered_at = datetime('now') WHERE id = ? AND office_id = ? AND status = '전달'`,
+    ).bind(b.decision, slot, note || null, d.id, who.office_id).run();
+    if (upd.meta.changes !== 1) return json({ error: '이미 답한 의뢰예요' }, 409);
+    if (b.decision === '수락') {
+      const priv = await env.DB.prepare('SELECT phone_enc FROM request_private WHERE request_id = ?').bind(d.request_id).first();
+      const c = await officeContact(env, who.office_id);
+      if (priv) await sendSms(env, await unseal(env, priv.phone_enc), `[그레이트에이치] ${c.name}가 ${slot} 방문을 수락했어요. 받은 링크에서 만날 사무소를 골라 주세요.`, '수락');
+    }
+    return json({ ok: true });
   }
   return json({ error: 'not found' }, 404);
 }

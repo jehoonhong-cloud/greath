@@ -201,7 +201,7 @@ async function logout() {
 // 지금 로그인한 사무소 이름 (고객·매물은 이 사무소 것만 보여요)
 api('/api/me').then((me) => {
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  $('officeName').innerHTML = `${esc(me.office_name || '')}${me.role === 'admin' ? ' · 관리자 <a href="/admin-members.html" style="color:#c8a96a">가입 신청</a>' : ''} · <a href="#" onclick="logout();return false" style="color:#cfd6e4">로그아웃</a>`;
+  $('officeName').innerHTML = `${esc(me.office_name || '')}${me.role === 'admin' ? ' · 관리자 <a href="/admin-members.html" style="color:#c8a96a">가입 신청</a>' : ''}${me.requests_on ? ' · <a href="/office-requests.html" style="color:#c8a96a">받은 의뢰</a>' : ''} · <a href="#" onclick="logout();return false" style="color:#cfd6e4">로그아웃</a>`;
 }).catch(() => {});
 refresh();
 </script>
