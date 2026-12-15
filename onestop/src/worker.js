@@ -9,6 +9,7 @@ import { handleRequestsPublic, handleRequestsAdmin, handleOfficeRequests, handle
 import { formsOn } from './reqforms.js';
 import { handleOfficeAds, runAdBatches } from './adbatch.js';
 import { dealsForProperty, mockRtmsFetcher } from './deals.js';
+import { searchJuso, mockFetcher } from './fill.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -273,6 +274,19 @@ export default {
         const mock = env.FILL_MODE === 'mock';
         const e2 = mock ? { ...env, DATA_GO_KR_BLDG_KEY: 'mock' } : env;
         if (!e2.DATA_GO_KR_BLDG_KEY || !e2.DATA_KEY) return json({ error: '실거래가 조회 설정이 아직 안 돼 있어요' }, 503);
+        // 손님 의뢰에서 가져온 매물은 주소 코드가 없음 → 도로명으로 한 번 찾아 저장 (비어 있을 때만)
+        if (!prop.pnu && prop.road_addr) {
+          try {
+            const je = mock ? { ...env, JUSO_SEARCH_KEY: 'mock' } : env;
+            const [j] = await searchJuso(je, String(prop.road_addr).replace(/\s*\(.*$/, '').slice(0, 60), mock ? mockFetcher() : fetch);
+            if (j) {
+              prop.pnu = jusoToKey(j).pnu;
+              prop.jibun_addr = prop.jibun_addr || j.jibunAddr || null;
+              await env.DB.prepare("UPDATE properties SET pnu = ?, jibun_addr = COALESCE(jibun_addr, ?), updated_at = datetime('now') WHERE id = ? AND pnu IS NULL")
+                .bind(prop.pnu, prop.jibun_addr, prop.id).run();
+            }
+          } catch { /* 못 찾으면 아래에서 이유 안내 */ }
+        }
         return json(await dealsForProperty(e2, prop, mock ? { fetcher: mockRtmsFetcher() } : {}));
       }
       const m = url.pathname.match(/^\/api\/properties\/(\d+)\/(ads|status)$/);

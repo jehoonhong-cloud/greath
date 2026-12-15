@@ -109,6 +109,14 @@ assert.equal(dl.status, 200, dl.text); assert.equal(dl.j.kind, '아파트'); ass
 assert.ok(dl.j.items.every((x) => x.dong === '마곡동' && !x.cancelled)); assert.ok(dl.j.note.includes('손님 화면·광고에는 안 나가요')); ok('사무소는 같은 법정동 최근 6개월 실거래를 봄 (해제 거래 제외)');
 assert.equal((await call(`/api/properties/${pid}/deals`, { token: tb })).status, 404); ok('다른 사무소 매물의 실거래는 못 봄');
 assert.notEqual((await call(`/api/properties/${pid}/deals`)).status, 200); ok('로그인 없이는 못 봄');
+// 손님 의뢰에서 가져온 매물(주소 코드 없음): 도로명으로 한 번 찾아 저장한 뒤 조회
+db(`INSERT INTO properties (office_id, customer_id, road_addr, unit_purps, deal_type, price) SELECT office_id, customer_id, '서울특별시 강서구 시험로 1 (마곡동, 시험타워)', '아파트', '매매', 1 FROM properties WHERE id = ${pid}`);
+const np = db(`SELECT id FROM properties WHERE office_id = ${A} ORDER BY id DESC LIMIT 1`)[0].id;
+const dl2 = await call(`/api/properties/${np}/deals`, { token: ta });
+assert.equal(dl2.status, 200, dl2.text); assert.equal(dl2.j.count, 12);
+const saved = db(`SELECT pnu, jibun_addr FROM properties WHERE id = ${np}`)[0];
+assert.ok(/^11500/.test(saved.pnu) && saved.jibun_addr.includes('마곡동')); ok('주소 코드 없는 매물은 도로명으로 찾아 저장하고 조회');
+db(`DELETE FROM properties WHERE id = ${np}`);
 const csv2 = await call(`/api/office/ad-batches/${(await post('/api/office/ad-batches/run', {}, ta)).j.id || 0}/csv`, { token: ta });
 assert.ok(!/90000|70000|실거래/.test(csv2.text)); ok('광고 묶음 파일엔 실거래 값이 없음');
 console.log(`2단계 광고 묶음 시험 ${passed}개 통과`);
