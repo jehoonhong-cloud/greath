@@ -11,7 +11,9 @@ export const todayKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().sl
 const DEFAULT_SGG = '11500'; // 서울 강서구
 const DEFAULT_CENTER = { lat: 37.5601, lon: 126.8255 }; // 마곡중앙로 일대
 
-export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비를 냈거나 무료 체험 중인 사무소예요. 광고는 후기 점수나 가까운 순 목록 순서에 영향을 주지 않아요. '
+// 후기는 법 확인 전까지 닫아 둠. MAP_REVIEWS=on 일 때만 공개 화면·API에 나옴
+export const reviewsOn = (env) => env.MAP_REVIEWS === 'on';
+export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비를 냈거나 무료 체험 중인 사무소예요. 광고는 가까운 순 목록 순서에 영향을 주지 않아요. '
   + '길벗공인중개사사무소는 그레이트에이치 대표가 소유한 중개사무소이고, 광고 자리 규칙은 다른 사무소와 똑같이 적용해요. '
   + '사무소 정보는 서울시 부동산 중개업소 공공데이터로 매일 갱신해요. 틀린 정보는 각 사무소 카드의 수정 요청으로 알려 주세요.';
 
@@ -53,7 +55,10 @@ export async function handleMapPublic(req, env, url) {
     const lat = Number(url.searchParams.get('lat')) || DEFAULT_CENTER.lat;
     const lon = Number(url.searchParams.get('lon')) || DEFAULT_CENTER.lon;
     const offices = await loadOffices(env, sgg);
-    return json({ ...arrangeList(offices, { lat, lon }, todayKst()), center: DEFAULT_CENTER, disclosure: DISCLOSURE });
+    return json({ ...arrangeList(offices, { lat, lon }, todayKst()), center: DEFAULT_CENTER, disclosure: DISCLOSURE, reviews_on: reviewsOn(env) });
+  }
+  if (!reviewsOn(env) && /^\/api\/map\/(offices\/\d+\/reviews|reviews\/\d+\/report)$/.test(p)) {
+    return json({ error: '후기는 아직 열지 않았어요' }, 404);
   }
   const m = p.match(/^\/api\/map\/offices\/(\d+)\/reviews$/);
   if (m && req.method === 'GET') {
@@ -99,7 +104,9 @@ export async function syncOffices(env, sgg = DEFAULT_SGG) {
   let rows = first.row || [];
   const total = Number(first.list_total_count || 0);
   for (let s = 1001; s <= total; s += 1000) rows = rows.concat((await get(s, s + 999)).row || []);
-  const mine = rows.map(normalizeSeoulRow).filter((o) => o.sgg_cd === sgg && o.sys_reg_no);
+  // 구 코드는 이 구인데 주소가 다른 구인 곳(예: 이전 후 미정리)은 지도에 안 보이게 '주소 확인 필요'로 저장
+  const mine = rows.map(normalizeSeoulRow).filter((o) => o.sgg_cd === sgg && o.sys_reg_no)
+    .map((o) => (o.gu && !o.addr.includes(o.gu) ? { ...o, status: '주소 확인 필요' } : o));
   const stmt = env.DB.prepare(
     `INSERT INTO offices (sys_reg_no, reg_no, name, ceo, tel, addr, sgg_cd, gu, dong, status, adm_cd, rn_mgt_sn, udrt_yn, bld_mnnm, bld_slno, synced_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))

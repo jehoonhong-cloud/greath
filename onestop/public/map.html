@@ -82,7 +82,7 @@ const AREAS = [
   ['가양역', 37.5614, 126.8543], ['등촌역', 37.5506, 126.8656], ['화곡역', 37.5416, 126.8404],
   ['우장산역', 37.5486, 126.8361], ['송정역', 37.5612, 126.8114], ['방화역', 37.5775, 126.8128],
 ];
-let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null;
+let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false;
 
 $('area').innerHTML += AREAS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
 function goArea() { const a = AREAS[$('area').value]; if (a) map.setView([a[1], a[2]], 16); }
@@ -99,17 +99,17 @@ const distText = (m) => m == null ? '' : m < 1000 ? `${Math.round(m / 10) * 10}m
 
 function tagsHtml(o) {
   const self = o.self_tags.map((t) => `<span class="tag" title="사장님이 직접 고른 분야">사무소 소개: ${esc(t)}</span>`).join('');
-  const rv = o.reviews.fields.slice(0, 2).map((f) => `<span class="tag rv" title="최근 12개월, 중개보수 영수증을 확인한 후기 기준">영수증 확인 후기: ${esc(f.label)} ${f.count}건</span>`).join('');
+  const rv = !REVIEWS ? '' : o.reviews.fields.slice(0, 2).map((f) => `<span class="tag rv" title="최근 12개월, 중개보수 영수증을 확인한 후기 기준">영수증 확인 후기: ${esc(f.label)} ${f.count}건</span>`).join('');
   return self + rv;
 }
 function badges(o) {
   return (o.ad ? '<span class="badge ad">광고</span>' : '') + (o.affiliate ? '<span class="badge aff">그레이트에이치 대표 소유</span>' : '') + (o.status === '확인 중' ? '<span class="badge aff" title="최근 공공데이터에서 빠져 확인 중이에요">확인 중</span>' : '');
 }
 function itemHtml(o) {
-  const rv = o.reviews.count ? `영수증 확인 후기 ${o.reviews.count}건` : '후기 없음';
+  const rv = !REVIEWS ? '' : ' · ' + (o.reviews.count ? `영수증 확인 후기 ${o.reviews.count}건` : '후기 없음');
   return `<div class="item${selected === o.id ? ' on' : ''}" onclick="openDetail(${o.id})">
     <div class="name">${esc(o.name)}${badges(o)}</div>
-    <div class="sub">${distText(o.d)} · ${esc(o.dong)} · ${rv}</div>
+    <div class="sub">${distText(o.d)} · ${esc(o.dong)}${rv}</div>
     <div>${tagsHtml(o)}</div></div>`;
 }
 
@@ -164,13 +164,14 @@ async function openDetail(id) {
     </dl>
     ${o.affiliate ? '<div class="warn">이 사무소는 지도를 운영하는 그레이트에이치의 대표가 소유한 중개사무소예요.</div>' : ''}
     ${o.status === '확인 중' ? '<div class="warn">최근 공공데이터 목록에서 빠져 영업 여부를 확인하고 있어요.</div>' : ''}
-    <h3 style="margin:16px 0 4px">영수증 확인 후기 ${o.reviews.count}건 <span class="note">(최근 12개월)</span></h3>
+    ${REVIEWS ? `<h3 style="margin:16px 0 4px">영수증 확인 후기 ${o.reviews.count}건 <span class="note">(최근 12개월)</span></h3>
     ${o.reviews.count ? `<div class="scores">
       <div><b>${s.accuracy}</b>중개보수·계약 절차를 미리 설명받았어요</div><div><b>${s.manner}</b>응대가 친절했어요</div><div><b>${s.local}</b>동네 정보를 잘 알아요</div></div>` : ''}
     <div id="reviews" class="note">불러오는 중…</div>
-    <p class="note" style="margin-top:16px">후기는 그 사무소의 중개보수 영수증을 확인한 손님만 쓸 수 있어요. 광고 사무소도 같은 규칙이에요. 작성자를 알아볼 수 없게 건물명과 계약 시기는 공개하지 않아요.</p>
+    <p class="note" style="margin-top:16px">후기는 그 사무소의 중개보수 영수증을 확인한 손님만 쓸 수 있어요. 광고 사무소도 같은 규칙이에요. 작성자를 알아볼 수 없게 건물명과 계약 시기는 공개하지 않아요.</p>` : ''}
     <p class="note">정보 기준일: ${esc((o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>
     <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>`;
+  if (!REVIEWS) { render(); return; }
   const r = await fetch(`/api/map/offices/${id}/reviews`).then((x) => x.json());
   $('reviews').innerHTML = r.length ? r.map((v) => v.status === '임시 가림'
     ? `<div class="review"><div class="meta">${esc(v.body)}</div></div>`
@@ -206,6 +207,7 @@ function locate() {
 (async () => {
   const r = await fetch('/api/map/offices').then((x) => x.json());
   if (r.error) { $('list').innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
+  REVIEWS = !!r.reviews_on;
   offices = [...r.list];
   $('disclosure').textContent = r.disclosure;
   drawMarkers();
