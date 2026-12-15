@@ -101,4 +101,14 @@ assert.ok(!(await call('/api/office/ad-batches', { token: ta })).j.list.some((x)
 // 표준안으로 되돌리기
 const rs = await post('/api/office/ad-template/reset', {}, ta);
 assert.equal(rs.j.template.standard, true); ok('한방 표준안으로 되돌리기');
+
+// 근처 실거래 (사무소 참고용만)
+assert.equal((await patch(`/api/properties/${pid}`, { pnu: '1150010500107770007', jibun_addr: '서울특별시 강서구 마곡동 777-7 마곡시험타워', unit_purps: '아파트', deal_type: '매매' }, ta)).status, 200);
+const dl = await call(`/api/properties/${pid}/deals`, { token: ta });
+assert.equal(dl.status, 200, dl.text); assert.equal(dl.j.kind, '아파트'); assert.equal(dl.j.count, 12); assert.equal(dl.j.dong, '마곡동');
+assert.ok(dl.j.items.every((x) => x.dong === '마곡동' && !x.cancelled)); assert.ok(dl.j.note.includes('손님 화면·광고에는 안 나가요')); ok('사무소는 같은 법정동 최근 6개월 실거래를 봄 (해제 거래 제외)');
+assert.equal((await call(`/api/properties/${pid}/deals`, { token: tb })).status, 404); ok('다른 사무소 매물의 실거래는 못 봄');
+assert.notEqual((await call(`/api/properties/${pid}/deals`)).status, 200); ok('로그인 없이는 못 봄');
+const csv2 = await call(`/api/office/ad-batches/${(await post('/api/office/ad-batches/run', {}, ta)).j.id || 0}/csv`, { token: ta });
+assert.ok(!/90000|70000|실거래/.test(csv2.text)); ok('광고 묶음 파일엔 실거래 값이 없음');
 console.log(`2단계 광고 묶음 시험 ${passed}개 통과`);

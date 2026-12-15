@@ -89,6 +89,8 @@
     <div style="margin-top:12px"><button onclick="makeAds()">광고 완성본 만들기</button></div>
     <p class="note">매물 광고는 개업공인중개사만 할 수 있어요. 완성본을 복사해 사장님 계정에서 직접 게시해 주세요.</p>
     <div id="ads"></div>
+    <div style="margin-top:16px"><button class="ghost" onclick="showDeals()">근처 실거래 보기 (사무소 참고용)</button></div>
+    <div id="deals"></div>
   </section>
 
   <section>
@@ -190,6 +192,21 @@ async function refresh() {
     const rows = await api('/api/inquiries');
     $('list').innerHTML = rows.map((r) => `<tr><td>${r.id}</td><td>${r.road_addr || ''} ${r.dong_nm || ''} ${r.ho_nm || ''}</td><td>${r.name}</td><td>${r.deal_type || ''}</td><td>${r.status}</td></tr>`).join('');
   } catch (e) { /* 첫 화면 */ }
+}
+// 근처 실거래: 사무소 참고용. 광고 완성본·손님 화면에는 안 들어가요
+const dx = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function showDeals() {
+  if (!propertyId) return;
+  $('deals').innerHTML = '<p class="note">불러오는 중…</p>';
+  try {
+    const r = await api(`/api/properties/${propertyId}/deals`);
+    if (r.unsupported) { $('deals').innerHTML = `<p class="note">${dx(r.reason)}</p>`; return; }
+    const money = (d) => (d.price ? `${d.price.toLocaleString()}만` : `${(d.deposit ?? 0).toLocaleString()}만${d.monthly ? ` / ${d.monthly}만` : ''}`);
+    $('deals').innerHTML = `<p class="note">${dx(r.note)}${r.failed_months ? ` (${r.failed_months}개월 조회 실패)` : ''}</p>
+      <p><b>${dx(r.dong || '')} ${dx(r.kind)} ${dx(r.deal)}</b> ${r.count}건${r.same_count ? `, 같은 단지·건물 ${r.same_count}건` : ''}${r.median_per_m2 ? ` · ㎡당 중간값 ${r.median_per_m2.toLocaleString()}만원` : ''}</p>
+      <table><thead><tr><th>계약일</th><th>이름</th><th>면적㎡</th><th>층</th><th>금액</th></tr></thead><tbody>${
+        r.items.map((d) => `<tr${d.same ? ' style="font-weight:600"' : ''}><td>${dx(d.ymd)}</td><td>${dx(d.name || d.use || '')}</td><td>${dx(d.area ?? '')}</td><td>${dx(d.floor ?? '')}</td><td>${money(d)}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { $('deals').innerHTML = `<p class="note">${dx(e.message)}</p>`; }
 }
 function alertBox(e) { console.error(e); alert(e.message); }
 $('channels').innerHTML = Object.entries(CH).map(([k, v]) => `<label><input type="checkbox" value="${k}" style="width:auto" ${['naver', 'daangn', 'blog'].includes(k) ? 'checked' : ''}> ${v}</label>`).join('');

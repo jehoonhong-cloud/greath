@@ -8,6 +8,7 @@ import { whoIs, officeInfo, handleMembersPublic, handleMembersAdmin } from './me
 import { handleRequestsPublic, handleRequestsAdmin, handleOfficeRequests, handleOfficeForm, purgeExpired, requestsOn } from './requests.js';
 import { formsOn } from './reqforms.js';
 import { handleOfficeAds, runAdBatches } from './adbatch.js';
+import { dealsForProperty, mockRtmsFetcher } from './deals.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -263,6 +264,16 @@ export default {
             .bind(...cols.map((k) => (p[k] === '' ? null : p[k])), Number(pm[1])).run();
         }
         return json({ ok: true });
+      }
+      // 근처 실거래 (사무소 참고용만. 손님 화면·광고·묶음 파일에는 안 나감)
+      const dm = url.pathname.match(/^\/api\/properties\/(\d+)\/deals$/);
+      if (dm && req.method === 'GET') {
+        const prop = await ownProperty(env, Number(dm[1]), who);
+        if (!prop) return json({ error: '매물을 찾을 수 없어요' }, 404);
+        const mock = env.FILL_MODE === 'mock';
+        const e2 = mock ? { ...env, DATA_GO_KR_BLDG_KEY: 'mock' } : env;
+        if (!e2.DATA_GO_KR_BLDG_KEY || !e2.DATA_KEY) return json({ error: '실거래가 조회 설정이 아직 안 돼 있어요' }, 503);
+        return json(await dealsForProperty(e2, prop, mock ? { fetcher: mockRtmsFetcher() } : {}));
       }
       const m = url.pathname.match(/^\/api\/properties\/(\d+)\/(ads|status)$/);
       if (m && req.method === 'POST') {

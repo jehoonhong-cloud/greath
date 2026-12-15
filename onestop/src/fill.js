@@ -168,7 +168,7 @@ export function d1Cache(env) {
     },
   };
 }
-async function cached(env, cache, parts, load) {
+export async function cached(env, cache, parts, load) {
   const k = await hmacHex(env, JSON.stringify(parts));
   const hit = await cache.get(k);
   if (hit) return hit;
