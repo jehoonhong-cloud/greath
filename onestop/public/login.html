@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 · 원스톱</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; } header b { color:var(--gold); }
+  main { max-width:420px; margin:24px auto; padding:0 16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-size:14px; margin:10px 0 4px; }
+  input { font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; }
+  button { font:inherit; padding:11px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; width:100%; margin-top:14px; cursor:pointer; }
+  .note { font-size:13px; color:#666; } .err { color:var(--red); font-size:14px; margin-top:10px; }
+  details summary { cursor:pointer; font-size:14px; color:#555; }
+</style>
+</head>
+<body>
+<header><b>원스톱</b> 중개사 로그인</header>
+<main>
+  <section>
+    <label for="email">이메일</label><input id="email" type="email" autocomplete="username">
+    <label for="pw">비밀번호</label><input id="pw" type="password" autocomplete="current-password">
+    <button onclick="login()">로그인</button>
+    <div class="err" id="err"></div>
+    <p class="note">아직 가입하지 않았다면 중개사 지도에서 내 사무소를 찾아 '가입 신청'을 눌러 주세요. 가입은 서류 확인 뒤 승인돼요.</p>
+  </section>
+  <section>
+    <details><summary>관리자 (관리 비밀번호)</summary>
+      <label for="admin">관리 비밀번호</label><input id="admin" type="password">
+      <button onclick="adminLogin()">관리자로 들어가기</button>
+    </details>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+async function login() {
+  $('err').textContent = '';
+  const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: $('email').value, password: $('pw').value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('err').textContent = j.error || '로그인하지 못했어요'; return; }
+  localStorage.setItem('onestop_token', j.token); location.href = '/';
+}
+function adminLogin() {
+  const t = $('admin').value.trim(); if (!t) return;
+  localStorage.setItem('onestop_token', t); location.href = '/';
+}
+$('pw').addEventListener('keydown', (e) => e.key === 'Enter' && login());
+</script>
+</body>
+</html>

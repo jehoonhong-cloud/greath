@@ -82,7 +82,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 // 구를 고르면 그 구 사무소가 많은 곳 가운데로 이동 (좌표는 공공데이터 사무소 위치의 가운데값)
 const AREAS = /*AREAS*/[["강남구", 37.50198, 127.0477], ["강동구", 37.54201, 127.13737], ["강북구", 37.62928, 127.02374], ["강서구", 37.55659, 126.83973], ["관악구", 37.48204, 126.9387], ["광진구", 37.54221, 127.08209], ["구로구", 37.49529, 126.87855], ["금천구", 37.47145, 126.89424], ["노원구", 37.65061, 127.0687], ["도봉구", 37.65679, 127.04104], ["동대문구", 37.57833, 127.05656], ["동작구", 37.49941, 126.94788], ["마포구", 37.55336, 126.93165], ["서대문구", 37.57194, 126.94123], ["서초구", 37.49199, 127.01147], ["성동구", 37.54972, 127.04104], ["성북구", 37.60483, 127.0241], ["송파구", 37.50283, 127.1165], ["양천구", 37.52373, 126.86423], ["영등포구", 37.51996, 126.90414], ["용산구", 37.53413, 126.9724], ["은평구", 37.60838, 126.92004], ["종로구", 37.57401, 126.99009], ["중구", 37.56352, 127.004], ["중랑구", 37.59541, 127.08657]];
-let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false, CHECKED = null;
+let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false, CHECKED = null, MEMBERS = false;
 const MIN_ZOOM = 13; // 이보다 멀리 보면 사무소를 불러오지 않음
 
 // AREAS: [시도, 위도, 경도, [[시군구, 위도, 경도], ...]]
@@ -115,6 +115,7 @@ async function load() {
   if (my !== seq) return; // 그새 지도를 또 움직였으면 버림
   if (r.error) { $('list').innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
   REVIEWS = !!r.reviews_on;
+  MEMBERS = !!r.members_on;
   CHECKED = r.checked_at;
   const keep = offices.find((o) => o.id === selected);
   offices = [...r.list];
@@ -138,7 +139,7 @@ function tagsHtml(o) {
   return self + rv;
 }
 function badges(o) {
-  return (o.ad ? '<span class="badge ad">광고</span>' : '') + (o.affiliate ? '<span class="badge aff">그레이트에이치 대표 소유</span>' : '') + (o.status === '확인 중' ? '<span class="badge aff" title="최근 공공데이터에서 빠져 확인 중이에요">확인 중</span>' : '');
+  return (o.ad ? '<span class="badge ad">광고</span>' : '') + (MEMBERS && o.member ? '<span class="badge aff" title="AI 비서로 의뢰를 받는 사무소예요. 광고비와 관계없고 순서에 영향을 주지 않아요">참여</span>' : '') + (o.affiliate ? '<span class="badge aff">그레이트에이치 대표 소유</span>' : '') + (o.status === '확인 중' ? '<span class="badge aff" title="최근 공공데이터에서 빠져 확인 중이에요">확인 중</span>' : '');
 }
 function itemHtml(o) {
   const rv = !REVIEWS ? '' : ' · ' + (o.reviews.count ? `영수증 확인 후기 ${o.reviews.count}건` : '후기 없음');
@@ -209,7 +210,8 @@ async function openDetail(id) {
     ${String(o.sgg_cd || '').startsWith('11')
       ? `<p class="note">정보 기준일: ${esc(CHECKED || (o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>`
       : `<p class="note">정보 기준일: ${esc((o.synced_at || '').slice(0, 10))} · 국토교통부 부동산중개업정보(브이월드)</p>`}
-    <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>`;
+    <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>
+    ${MEMBERS && !o.member && o.status === '영업중' ? `<p class="note"><a href="/join.html?office=${o.id}">이 사무소 대표 공인중개사세요? 가입 신청</a></p>` : ''}`;
   if (!REVIEWS) { render(); return; }
   const r = await fetch(`/api/map/offices/${id}/reviews`).then((x) => x.json());
   $('reviews').innerHTML = r.length ? r.map((v) => v.status === '임시 가림'

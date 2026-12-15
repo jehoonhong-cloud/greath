@@ -104,10 +104,8 @@ const $ = (id) => document.getElementById(id);
 const show = (id) => $(id).classList.remove('hidden');
 async function api(path, opts = {}) {
   const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
-  if (r.status === 401 && !opts._retried) {
-    const t = prompt('관리 비밀번호를 넣어 주세요 (이 기기에 저장돼요)');
-    if (t) { token = t.trim(); localStorage.setItem('onestop_token', token); return api(path, { ...opts, _retried: true }); }
-  }
+  // 로그인이 안 됐거나 끝났으면 로그인 화면으로 (관리 비밀번호도 거기서 넣음)
+  if (r.status === 401) { location.href = '/login.html'; throw new Error('로그인이 필요해요'); }
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
@@ -196,6 +194,15 @@ async function refresh() {
 function alertBox(e) { console.error(e); alert(e.message); }
 $('channels').innerHTML = Object.entries(CH).map(([k, v]) => `<label><input type="checkbox" value="${k}" style="width:auto" ${['naver', 'daangn', 'blog'].includes(k) ? 'checked' : ''}> ${v}</label>`).join('');
 $('q').addEventListener('keydown', (e) => e.key === 'Enter' && search());
+async function logout() {
+  await fetch('/api/logout', { method: 'POST', headers: token ? { authorization: 'Bearer ' + token } : {} }).catch(() => {});
+  localStorage.removeItem('onestop_token'); location.href = '/login.html';
+}
+// 지금 로그인한 사무소 이름 (고객·매물은 이 사무소 것만 보여요)
+api('/api/me').then((me) => {
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  $('officeName').innerHTML = `${esc(me.office_name || '')}${me.role === 'admin' ? ' · 관리자 <a href="/admin-members.html" style="color:#c8a96a">가입 신청</a>' : ''} · <a href="#" onclick="logout();return false" style="color:#cfd6e4">로그아웃</a>`;
+}).catch(() => {});
 refresh();
 </script>
 </body>

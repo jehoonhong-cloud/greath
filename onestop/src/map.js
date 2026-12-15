@@ -3,6 +3,7 @@ import {
   SEOUL_URL, JUSO_COORD_URL, normalizeSeoulRow, coordParams, utmkToWgs84, isVisible, diffOffices, checkAddrGu, viewBox, OFFICE_FIELDS,
   adActive, cleanSelfTags, checkAdText, reviewSummary, arrangeList, receiptHash, withinMonths, PROPERTY_TYPES, DEAL_TYPES,
 } from './maplib.js';
+import { membersOn, memberOfficeIds } from './members.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -21,7 +22,7 @@ export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비�
 async function loadOffices(env, box) {
   const today = todayKst();
   const { lat, lon } = box.center;
-  const [offices, profiles, ads, reviews] = await Promise.all([
+  const [offices, profiles, ads, reviews, members] = await Promise.all([
     // 지도에 보이는 범위 안에서 가운데와 가까운 순으로 최대 MAX_LIST곳 (위경도 색인으로 범위만 읽음)
     env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, sgg_cd, gu, dong, status, lat, lon, synced_at FROM offices
                      WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND status IN ('영업중', '확인 중')
@@ -31,6 +32,7 @@ async function loadOffices(env, box) {
     env.DB.prepare('SELECT * FROM ad_contracts WHERE start_date <= ? AND end_date >= ?').bind(today, today).all(),
     env.DB.prepare(`SELECT office_id, property_type, deal_type, contract_month, score_accuracy, score_manner, score_local, status
                       FROM reviews WHERE status = '게시'`).all(),
+    memberOfficeIds(env),
   ]);
   const prof = new Map(profiles.results.map((p) => [p.office_id, p]));
   const ad = new Map(ads.results.map((a) => [a.office_id, a]));
@@ -45,6 +47,8 @@ async function loadOffices(env, box) {
       tel: p.tel_override || o.tel,
       self_tags: p.self_tags ? JSON.parse(p.self_tags) : [],
       affiliate: !!p.affiliate,
+      // 참여(가입) 사무소 표시: 돈과 무관, 목록 순서·광고 칸에 영향 없음
+      member: members.has(o.id),
       ad: isAd ? { start_date: a.start_date, end_date: a.end_date } : null,
       // 사진·소개글·영업시간은 광고 사무소만
       profile: isAd ? { intro: p.intro || '', hours: p.hours || '', photo_url: p.photo_url || '' } : null,
@@ -64,7 +68,7 @@ export async function handleMapPublic(req, env, url) {
     ]);
     return json({
       ...arrangeList(offices, box.center, todayKst()), center: DEFAULT_CENTER, box, more: offices.length >= MAX_LIST,
-      checked_at: meta?.v || null, disclosure: DISCLOSURE, reviews_on: reviewsOn(env),
+      checked_at: meta?.v || null, disclosure: DISCLOSURE, reviews_on: reviewsOn(env), members_on: membersOn(env),
     });
   }
   if (!reviewsOn(env) && /^\/api\/map\/(offices\/\d+\/reviews|reviews\/\d+\/report)$/.test(p)) {

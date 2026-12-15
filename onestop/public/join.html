@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>중개사 가입 신청 · 그레이트에이치</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; } header b { color:var(--gold); }
+  main { max-width:520px; margin:20px auto; padding:0 16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-size:14px; margin:12px 0 4px; }
+  input[type=text], input[type=tel], input[type=email], input[type=password] { font:inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; }
+  button { font:inherit; padding:12px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; width:100%; margin-top:16px; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); font-size:14px; margin-top:10px; } .ok { color:#1b6b3a; }
+  dl { display:grid; grid-template-columns:90px 1fr; gap:4px 8px; font-size:14px; margin:0; } dt { color:#666; }
+  .chk { display:flex; gap:8px; align-items:flex-start; font-size:14px; margin-top:14px; }
+</style>
+</head>
+<body>
+<header><b>중개사 지도</b> 가입 신청</header>
+<main>
+  <section id="officeBox"><div class="note">사무소 정보를 불러오는 중…</div></section>
+  <section id="formBox" hidden>
+    <p class="note">가입하면 손님이 AI 비서로 남긴 의뢰를 받고, 수락한 의뢰는 원스톱 매물 광고 도구로 바로 정리할 수 있어요. 처음에는 대표 공인중개사 본인만 가입할 수 있어요.</p>
+    <label for="name">대표 공인중개사 이름</label><input id="name" type="text" autocomplete="name">
+    <label for="phone">휴대폰</label><input id="phone" type="tel" placeholder="010-0000-0000">
+    <label for="email">이메일 (로그인 아이디)</label><input id="email" type="email" autocomplete="username">
+    <label for="pw">비밀번호 (10자 이상)</label><input id="pw" type="password" autocomplete="new-password">
+    <label for="doc1">중개사무소 등록증 사진</label><input id="doc1" type="file" accept="image/*">
+    <label for="doc2">사업자등록증 사진</label><input id="doc2" type="file" accept="image/*">
+    <label class="chk"><input id="consent" type="checkbox">
+      <span>개인정보 수집·이용에 동의해요. 받는 것: 이름, 휴대폰, 이메일, 등록증·사업자등록증 사진. 쓰는 곳: 대표 본인 확인과 로그인. 서류 사진은 확인이 끝나면 바로 지우고, 나머지는 탈퇴할 때까지 보관해요.</span></label>
+    <button id="send" onclick="send()">가입 신청</button>
+    <div class="err" id="err"></div>
+    <p class="note">신청을 받으면 서류를 확인하고, 공공데이터에 있는 사무소 전화로 신청 사실을 확인한 뒤 승인해 드려요. 승인되면 <a href="/login.html">로그인</a>할 수 있어요.</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const officeId = Number(new URLSearchParams(location.search).get('office'));
+async function load() {
+  const r = await fetch(`/api/join/office/${officeId}`);
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok) { $('officeBox').innerHTML = `<div class="err">${esc(o.error || '사무소를 찾을 수 없어요')}</div>`; return; }
+  $('officeBox').innerHTML = `<h3 style="margin:0 0 10px">${esc(o.name)}</h3><dl><dt>대표</dt><dd>${esc(o.ceo)}</dd><dt>등록번호</dt><dd>${esc(o.reg_no)}</dd><dt>주소</dt><dd>${esc(o.addr)}</dd></dl>`
+    + (o.joined ? '<p class="ok">이미 가입된 사무소예요. <a href="/login.html">로그인</a></p>' : '');
+  $('formBox').hidden = !!o.joined || o.status !== '영업중';
+}
+// 사진은 긴 변 1600px JPEG로 줄여서 보냄
+function shrink(file) {
+  return new Promise((ok, fail) => {
+    if (!file) return fail(new Error('사진을 골라 주세요'));
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => fail(new Error('사진을 읽지 못했어요'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function send() {
+  $('err').textContent = ''; $('send').disabled = true;
+  try {
+    const docs = [
+      { kind: '등록증', data: await shrink($('doc1').files[0]) },
+      { kind: '사업자등록증', data: await shrink($('doc2').files[0]) },
+    ];
+    const r = await fetch('/api/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      office_id: officeId, applicant_name: $('name').value, phone: $('phone').value, email: $('email').value,
+      password: $('pw').value, consent: $('consent').checked, docs }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '신청하지 못했어요');
+    $('formBox').innerHTML = `<p class="ok">${esc(j.message)}</p>`;
+  } catch (e) { $('err').textContent = e.message; } finally { $('send').disabled = false; }
+}
+load();
+</script>
+</body>
+</html>

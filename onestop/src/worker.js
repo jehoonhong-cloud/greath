@@ -4,23 +4,13 @@ import {
   pickTitle, normalizeTitle, exclusiveArea, buildAd, normDong, normHo,
 } from './lib.js';
 import { handleMapPublic, handleMapAdmin, scheduled } from './map.js';
+import { whoIs, officeInfo, handleMembersPublic, handleMembersAdmin } from './members.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
-function office(env) {
-  return {
-    name: env.OFFICE_NAME, addr: env.OFFICE_ADDR, tel: env.OFFICE_TEL,
-    reg_no: env.OFFICE_REG_NO, ceo: env.OFFICE_CEO,
-  };
-}
-
-function authorized(req, env) {
-  // 배포 환경에서는 ADMIN_TOKEN이 없으면 모두 거부 (고객 정보 보호). 로컬은 .dev.vars에 LOCAL_DEV=1
-  if (!env.ADMIN_TOKEN) return env.LOCAL_DEV === '1';
-  const h = req.headers.get('authorization') || '';
-  return h === `Bearer ${env.ADMIN_TOKEN}`;
-}
+// 로그인: 관리 비밀번호(ADMIN_TOKEN, 길벗 사무소) 또는 승인된 회원 토큰. members.js의 whoIs 참고
+// 고객·매물·광고는 모두 로그인한 사무소(office_id) 것만 읽고 씀
 
 async function searchAddress(env, keyword) {
   const u = new URL(JUSO_URL);
@@ -145,21 +135,21 @@ const PROPERTY_FIELDS = [
   'unit_purps', 'parking_note', 'ad_desc',
 ];
 
-async function saveInquiry(env, body) {
+async function saveInquiry(env, body, who) {
   const c = body.customer || {};
   if (!c.name || !c.phone) throw new Error('손님 이름과 연락처를 넣어 주세요');
   if (!c.consent) throw new Error('개인정보 수집 동의를 받았는지 체크해 주세요');
   const phone = String(c.phone).replace(/[^0-9]/g, '');
   await env.DB.prepare(
-    `INSERT INTO customers (name, phone, consent_at, consent_note) VALUES (?, ?, datetime('now'), ?)
-     ON CONFLICT(phone) DO UPDATE SET name = excluded.name`,
-  ).bind(c.name, phone, c.consent_note || '통화 중 구두 동의').run();
-  const cust = await env.DB.prepare('SELECT id FROM customers WHERE phone = ?').bind(phone).first();
+    `INSERT INTO customers (office_id, name, phone, consent_at, consent_note) VALUES (?, ?, ?, datetime('now'), ?)
+     ON CONFLICT(office_id, phone) DO UPDATE SET name = excluded.name`,
+  ).bind(who.office_id, c.name, phone, c.consent_note || '통화 중 구두 동의').run();
+  const cust = await env.DB.prepare('SELECT id FROM customers WHERE office_id = ? AND phone = ?').bind(who.office_id, phone).first();
   const p = body.property || {};
   const cols = PROPERTY_FIELDS.filter((k) => p[k] !== undefined && p[k] !== '');
   const res = await env.DB.prepare(
-    `INSERT INTO properties (customer_id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
-  ).bind(cust.id, ...cols.map((k) => p[k])).run();
+    `INSERT INTO properties (office_id, customer_id, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`,
+  ).bind(who.office_id, cust.id, ...cols.map((k) => p[k])).run();
   const propertyId = res.meta.last_row_id;
   for (const r of body.raws || []) {
     await env.DB.prepare('INSERT INTO building_raw (property_id, source, payload) VALUES (?, ?, ?)')
@@ -168,13 +158,19 @@ async function saveInquiry(env, body) {
   return { customer_id: cust.id, property_id: propertyId };
 }
 
-async function makeAds(env, propertyId, channels) {
-  const p = await env.DB.prepare('SELECT * FROM properties WHERE id = ?').bind(propertyId).first();
+// 다른 사무소 매물은 없는 것처럼 (번호를 알아도 못 봄)
+async function ownProperty(env, id, who) {
+  return env.DB.prepare('SELECT * FROM properties WHERE id = ? AND office_id = ?').bind(id, who.office_id).first();
+}
+
+async function makeAds(env, propertyId, channels, who) {
+  const p = await ownProperty(env, propertyId, who);
   if (!p) throw new Error('매물을 찾을 수 없어요');
+  const off = await officeInfo(env, who);
   const out = [];
   for (const ch of channels) {
     if (!CHANNELS[ch]) continue;
-    const ad = buildAd(ch, p, office(env));
+    const ad = buildAd(ch, p, off);
     await env.DB.prepare('INSERT INTO ads (property_id, channel, body, check_ok, check_missing) VALUES (?, ?, ?, ?, ?)')
       .bind(propertyId, ch, ad.body, ad.check_ok ? 1 : 0, ad.missing.join(', ')).run();
     out.push(ad);
@@ -195,12 +191,30 @@ export default {
     } catch (e) {
       return json({ error: e.message }, 400);
     }
-    if (!authorized(req, env)) return json({ error: '로그인이 필요해요' }, 401);
+    let who;
     try {
+      // 중개사 가입 신청·로그인 (MEMBERS_ON=on 일 때만)
+      const mp = await handleMembersPublic(req, env, url);
+      if (mp) return mp;
+      who = await whoIs(req, env);
+    } catch (e) {
+      return json({ error: e.message }, 400);
+    }
+    if (!who) return json({ error: '로그인이 필요해요' }, 401);
+    try {
+      if (url.pathname === '/api/me' && req.method === 'GET') {
+        const off = await officeInfo(env, who);
+        return json({ role: who.role, office_id: who.office_id, office_name: off.name || '' });
+      }
+      const ma = await handleMembersAdmin(req, env, url, who);
+      if (ma) return ma;
       if (url.pathname.startsWith('/api/map/')) {
+        // 지도 관리(목록 갱신·광고·후기)는 관리자만
+        if (who.role !== 'admin') return json({ error: '관리자만 쓸 수 있어요' }, 403);
         const admin = await handleMapAdmin(req, env, url);
         if (admin) return admin;
       }
+      if (!who.office_id) return json({ error: '사무소가 정해지지 않았어요 (관리자 사무소를 찾지 못함)' }, 400);
       if (url.pathname === '/api/address' && req.method === 'GET') {
         return json(await searchAddress(env, url.searchParams.get('q') || ''));
       }
@@ -209,18 +223,19 @@ export default {
         return json(await lookupBuilding(env, b.juso, b.dong_nm, b.ho_nm));
       }
       if (url.pathname === '/api/inquiries' && req.method === 'POST') {
-        return json(await saveInquiry(env, await req.json()));
+        return json(await saveInquiry(env, await req.json(), who));
       }
       if (url.pathname === '/api/inquiries' && req.method === 'GET') {
         const r = await env.DB.prepare(
           `SELECT p.id, p.road_addr, p.dong_nm, p.ho_nm, p.main_purps, p.deal_type, p.price, p.monthly_rent, p.status,
                   p.created_at, c.name, c.phone
-             FROM properties p JOIN customers c ON c.id = p.customer_id ORDER BY p.id DESC LIMIT 100`,
-        ).all();
+             FROM properties p JOIN customers c ON c.id = p.customer_id WHERE p.office_id = ? ORDER BY p.id DESC LIMIT 100`,
+        ).bind(who.office_id).all();
         return json(r.results);
       }
       const pm = url.pathname.match(/^\/api\/properties\/(\d+)$/);
       if (pm && req.method === 'PATCH') {
+        if (!(await ownProperty(env, Number(pm[1]), who))) return json({ error: '매물을 찾을 수 없어요' }, 404);
         const p = await req.json();
         const cols = PROPERTY_FIELDS.filter((k) => p[k] !== undefined);
         if (cols.length) {
@@ -231,8 +246,9 @@ export default {
       }
       const m = url.pathname.match(/^\/api\/properties\/(\d+)\/(ads|status)$/);
       if (m && req.method === 'POST') {
+        if (!(await ownProperty(env, Number(m[1]), who))) return json({ error: '매물을 찾을 수 없어요' }, 404);
         const b = await req.json();
-        if (m[2] === 'ads') return json(await makeAds(env, Number(m[1]), b.channels || []));
+        if (m[2] === 'ads') return json(await makeAds(env, Number(m[1]), b.channels || [], who));
         await env.DB.prepare(`UPDATE properties SET status = ?, updated_at = datetime('now') WHERE id = ?`).bind(b.status, Number(m[1])).run();
         if (b.status === '거래완료' || b.status === '취소') {
           await env.DB.prepare(`UPDATE ads SET status = '내림 필요' WHERE property_id = ? AND status = '게시'`).bind(Number(m[1])).run();

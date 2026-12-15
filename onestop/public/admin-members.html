@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가입 신청 확인 · 관리</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; justify-content:space-between; } header b { color:var(--gold); } header a { color:#cfd6e4; }
+  main { max-width:900px; margin:20px auto; padding:0 16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:14px; }
+  .grid div b { display:block; color:#666; font-weight:normal; font-size:12px; }
+  .diff { color:var(--red); font-weight:bold; }
+  img { max-width:100%; border:1px solid var(--line); border-radius:8px; }
+  label { display:flex; gap:8px; align-items:center; font-size:14px; margin:6px 0; }
+  button { font:inherit; padding:9px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; cursor:pointer; margin-right:6px; }
+  button.no { background:#fff; color:var(--red); border:1px solid var(--red); }
+  .note { font-size:13px; color:#666; } select, input[type=text] { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<header><div><b>관리</b> 중개사 가입 신청</div><a href="/">원스톱으로</a></header>
+<main>
+  <p><select id="st" onchange="load()"><option>대기</option><option>승인</option><option>거절</option></select></p>
+  <div id="list" class="note">불러오는 중…</div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const token = localStorage.getItem('onestop_token') || '';
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token } });
+  if (r.status === 401) { location.href = '/login.html'; throw new Error('로그인이 필요해요'); }
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+const CHECKS = [
+  ['reg_no_match', '등록증의 등록번호가 지도(공공데이터) 등록번호와 같아요'],
+  ['ceo_match', '등록증의 대표자가 신청자 이름·지도의 대표와 같아요'],
+  ['biz_match', '사업자등록증의 상호·대표자·주소가 등록증과 맞아요'],
+  ['phone_verified', '공공데이터의 사무소 전화로 걸어 대표 본인이 신청했는지 확인했어요'],
+];
+async function load() {
+  try {
+    const st = $('st').value;
+    const rows = await api('/api/admin/members?status=' + encodeURIComponent(st));
+    $('list').innerHTML = rows.length ? rows.map((m) => `<section id="m${m.id}">
+      <div class="grid">
+        <div><b>사무소(공공데이터)</b>${esc(m.office_name)}<br>${esc(m.office_addr)}</div>
+        <div><b>등록번호 / 대표 / 전화(공공데이터)</b>${esc(m.office_reg_no)} / ${esc(m.office_ceo)} / ${esc(m.office_tel || '없음')}</div>
+        <div><b>신청자</b><span class="${m.applicant_name.replace(/\s/g, '') !== String(m.office_ceo || '').replace(/\s/g, '') ? 'diff' : ''}">${esc(m.applicant_name)}</span></div>
+        <div><b>휴대폰 / 이메일</b>${esc(m.phone)} / ${esc(m.email)}</div>
+        <div><b>신청 시각</b>${esc(m.created_at)} UTC</div>
+        <div><b>상태</b>${esc(m.status)} ${m.decided_at ? '(' + esc(m.decided_at) + ')' : ''}</div>
+      </div>
+      ${m.status === '대기' ? `<div id="docs${m.id}" style="margin-top:10px"><button class="no" style="color:var(--navy);border-color:var(--navy)" onclick="docs(${m.id})">서류 사진 보기 (${m.docs}장)</button></div>
+      <div style="margin-top:10px">${CHECKS.map(([k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t}</label>`).join('')}
+        <p><input type="text" id="note${m.id}" placeholder="메모 (선택)" style="width:60%"></p>
+        <button onclick="decide(${m.id}, '승인')">승인</button><button class="no" onclick="decide(${m.id}, '거절')">거절</button>
+        <p class="note">승인·거절하면 서류 사진은 바로 지워져요.</p></div>` : `<p class="note">${esc(m.decision_note || '')}</p>`}
+    </section>`).join('') : '<p class="note">신청이 없어요</p>';
+  } catch (e) { $('list').textContent = e.message; }
+}
+async function docs(id) {
+  const d = await api(`/api/admin/members/${id}/docs`);
+  $('docs' + id).innerHTML = d.length ? d.map((x) => `<p><b>${esc(x.kind)}</b><br><img src="${esc(x.data)}" alt=""></p>`).join('') : '<p class="note">서류 사진이 없어요</p>';
+}
+async function decide(id, decision) {
+  const checks = {};
+  document.querySelectorAll(`#m${id} input[data-k]`).forEach((c) => { checks[c.dataset.k] = c.checked; });
+  if (decision === '거절' && !confirm('거절할까요? 서류 사진은 지워져요')) return;
+  try {
+    await api(`/api/admin/members/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision, checks, note: $('note' + id).value }) });
+    load();
+  } catch (e) { alert(e.message); }
+}
+load();
+</script>
+</body>
+</html>

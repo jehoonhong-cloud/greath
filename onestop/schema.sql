@@ -1,17 +1,21 @@
 -- 원스톱 매물 광고 프로그램 DB (Cloudflare D1 / SQLite)
 
+-- 고객·매물은 사무소(office_id = offices.id)별로 나눔. 이미 있는 운영 DB는 migrations/0001_members.sql 로 칸을 더함
 CREATE TABLE IF NOT EXISTS customers (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id     INTEGER,           -- 이 고객을 받은 사무소
   name          TEXT NOT NULL,
   phone         TEXT NOT NULL,
   consent_at    TEXT,              -- 개인정보 수집·이용 동의 시각 (통화 중 구두 동의 기록)
   consent_note  TEXT,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_customers_phone ON customers(phone);
+DROP INDEX IF EXISTS ux_customers_phone;  -- 예전: 전화번호 하나에 고객 하나(사무소 구분 없음)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_customers_office_phone ON customers(office_id, phone);
 
 CREATE TABLE IF NOT EXISTS properties (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id       INTEGER,         -- 이 매물을 받은 사무소
   customer_id     INTEGER NOT NULL REFERENCES customers(id),
   road_addr       TEXT,
   jibun_addr      TEXT,
@@ -49,6 +53,7 @@ CREATE TABLE IF NOT EXISTS properties (
   updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ix_properties_customer ON properties(customer_id);
+CREATE INDEX IF NOT EXISTS ix_properties_office ON properties(office_id, id);
 CREATE INDEX IF NOT EXISTS ix_properties_pnu ON properties(pnu);
 
 -- 공공데이터 응답 원본 (언제 기준 정보였는지 증빙)
@@ -166,5 +171,39 @@ CREATE TABLE IF NOT EXISTS office_requests (
   kind        TEXT NOT NULL,          -- 수정 / 삭제
   body        TEXT NOT NULL,
   contact     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- ===== 중개사 회원 (1단계 비공개 시험, MEMBERS_ON=on 일 때만 열림) =====
+-- 가입 신청: 대표 공인중개사 본인만. 서류 사진(등록증·사업자등록증)은 승인·거절 뒤 바로 지움
+CREATE TABLE IF NOT EXISTS members (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  office_id      INTEGER NOT NULL REFERENCES offices(id),
+  applicant_name TEXT NOT NULL,
+  phone          TEXT NOT NULL,
+  email          TEXT NOT NULL,
+  pw_hash        TEXT NOT NULL,        -- PBKDF2-SHA256
+  consent_at     TEXT NOT NULL,        -- 개인정보 수집·이용 동의 시각
+  status         TEXT NOT NULL DEFAULT '대기', -- 대기 / 승인 / 거절
+  decided_at     TEXT,
+  decision_note  TEXT,                 -- 관리자 확인 항목(JSON)
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_members_office ON members(office_id, status);
+CREATE INDEX IF NOT EXISTS ix_members_email ON members(email);
+
+CREATE TABLE IF NOT EXISTS member_docs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id   INTEGER NOT NULL REFERENCES members(id),
+  kind        TEXT NOT NULL,            -- 등록증 / 사업자등록증
+  data        TEXT NOT NULL,            -- 사진(data URL). 처리 뒤 삭제
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 로그인 (토큰 원문은 저장하지 않고 SHA-256만)
+CREATE TABLE IF NOT EXISTS member_sessions (
+  token_hash  TEXT PRIMARY KEY,
+  member_id   INTEGER NOT NULL REFERENCES members(id),
+  expires_at  TEXT NOT NULL,
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
