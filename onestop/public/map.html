@@ -53,13 +53,16 @@
 </style>
 </head>
 <body>
-<header><div><b>그레이트에이치</b> 중개사 지도</div><div class="note" style="color:#cfd6e4">서울</div></header>
+<header><div><b>그레이트에이치</b> 중개사 지도</div><div class="note" style="color:#cfd6e4">전국</div></header>
 <div class="wrap">
   <div id="map"></div>
   <aside>
     <div class="tools">
-      <select id="area" onchange="goArea()" style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:130px">
-        <option value="">구 고르기</option>
+      <select id="sido" onchange="goSido()" style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:90px">
+        <option value="">시도</option>
+      </select>
+      <select id="area" onchange="goArea()" style="font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;max-width:120px">
+        <option value="">시군구</option>
       </select>
       <input id="q" placeholder="보이는 곳에서 이름 검색" oninput="render()">
       <button class="ghost" onclick="locate()" title="위치는 이 기기 안에서만 써요">내 위치</button>
@@ -82,8 +85,14 @@ const AREAS = /*AREAS*/[["강남구", 37.50198, 127.0477], ["강동구", 37.5420
 let offices = [], center = { lat: 37.5601, lon: 126.8255 }, markers = new Map(), selected = null, REVIEWS = false, CHECKED = null;
 const MIN_ZOOM = 13; // 이보다 멀리 보면 사무소를 불러오지 않음
 
-$('area').innerHTML += AREAS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
-function goArea() { const a = AREAS[$('area').value]; if (a) map.setView([a[1], a[2]], 15); }
+// AREAS: [시도, 위도, 경도, [[시군구, 위도, 경도], ...]]
+$('sido').innerHTML += AREAS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
+function fillArea(i) {
+  const subs = (AREAS[i] || [])[3] || [];
+  $('area').innerHTML = '<option value="">시군구</option>' + subs.map(([n], j) => `<option value="${j}">${esc(n)}</option>`).join('');
+}
+function goSido() { const s = AREAS[$('sido').value]; fillArea($('sido').value); if (s) map.setView([s[1], s[2]], 11); }
+function goArea() { const s = AREAS[$('sido').value]; const a = s && s[3][$('area').value]; if (a) map.setView([a[1], a[2]], 15); }
 const map = L.map('map', { zoomControl: true, preferCanvas: true }).setView([center.lat, center.lon], 15);
 const layer = L.layerGroup().addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
@@ -197,7 +206,9 @@ async function openDetail(id) {
       <div><b>${s.accuracy}</b>중개보수·계약 절차를 미리 설명받았어요</div><div><b>${s.manner}</b>응대가 친절했어요</div><div><b>${s.local}</b>동네 정보를 잘 알아요</div></div>` : ''}
     <div id="reviews" class="note">불러오는 중…</div>
     <p class="note" style="margin-top:16px">후기는 그 사무소의 중개보수 영수증을 확인한 손님만 쓸 수 있어요. 광고 사무소도 같은 규칙이에요. 작성자를 알아볼 수 없게 건물명과 계약 시기는 공개하지 않아요.</p>` : ''}
-    <p class="note">정보 기준일: ${esc(CHECKED || (o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>
+    ${String(o.sgg_cd || '').startsWith('11')
+      ? `<p class="note">정보 기준일: ${esc(CHECKED || (o.synced_at || '').slice(0, 10))} · 서울시 부동산 중개업소 공공데이터</p>`
+      : `<p class="note">정보 기준일: ${esc((o.synced_at || '').slice(0, 10))} · 국토교통부 부동산중개업정보(브이월드)</p>`}
     <p class="note"><a href="#" onclick="requestFix(${o.id});return false">사무소 정보가 틀렸나요? 수정·삭제 요청</a></p>`;
   if (!REVIEWS) { render(); return; }
   const r = await fetch(`/api/map/offices/${id}/reviews`).then((x) => x.json());

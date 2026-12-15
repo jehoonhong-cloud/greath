@@ -16,14 +16,14 @@ const DEFAULT_CENTER = { lat: 37.5601, lon: 126.8255 }; // 마곡중앙로 일�
 export const reviewsOn = (env) => env.MAP_REVIEWS === 'on';
 export const DISCLOSURE = '광고 자리는 그레이트에이치에 광고비를 냈거나 무료 체험 중인 사무소예요. 광고는 가까운 순 목록 순서에 영향을 주지 않아요. '
   + '길벗공인중개사사무소는 그레이트에이치 대표가 소유한 중개사무소이고, 광고 자리 규칙은 다른 사무소와 똑같이 적용해요. '
-  + '사무소 정보는 서울시 부동산 중개업소 공공데이터로 매일 갱신해요. 틀린 정보는 각 사무소 카드의 수정 요청으로 알려 주세요.';
+  + '사무소 정보는 서울은 서울시 부동산 중개업소 공공데이터로 매일, 다른 지역은 국토교통부 부동산중개업정보(브이월드)로 갱신해요. 틀린 정보는 각 사무소 카드의 수정 요청으로 알려 주세요.';
 
 async function loadOffices(env, box) {
   const today = todayKst();
   const { lat, lon } = box.center;
   const [offices, profiles, ads, reviews] = await Promise.all([
     // 지도에 보이는 범위 안에서 가운데와 가까운 순으로 최대 MAX_LIST곳 (위경도 색인으로 범위만 읽음)
-    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, gu, dong, status, lat, lon, synced_at FROM offices
+    env.DB.prepare(`SELECT id, reg_no, name, ceo, tel, addr, sgg_cd, gu, dong, status, lat, lon, synced_at FROM offices
                      WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND status IN ('영업중', '확인 중')
                      ORDER BY (lat - ?) * (lat - ?) + (lon - ?) * (lon - ?) LIMIT ?`)
       .bind(box.s, box.n, box.w, box.e, lat, lat, lon, lon, MAX_LIST).all(),
