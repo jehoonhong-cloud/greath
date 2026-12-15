@@ -2,7 +2,7 @@
 import { requestsOn } from './requests.js';
 import {
   FIELDS, FORMS_GROUPS, REQ_TYPES, BASE_VERSION, buildForm, checkAnswers, checkOverride, renderAnswers,
-  MAX_EXTRA_PER_OFFICE, MAX_EXTRA_TOTAL,
+  MAX_EXTRA_PER_OFFICE, MAX_EXTRA_TOTAL, BASE_FORMS,
 } from './forms.js';
 import { seal, unseal } from './reqlib.js';
 
@@ -90,6 +90,7 @@ export async function handleOfficeForm(req, env, url, who) {
     return json({
       base_version: BASE_VERSION, version: cur.version, override: cur.o, groups: FORMS_GROUPS,
       fields: Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, { label: f.label, ad: !!f.ad, src: f.src }])),
+      base: Object.fromEntries(Object.keys(FORMS_GROUPS).map((g) => [g, BASE_FORMS[BASE_VERSION][g]])),
       limits: { per_office: MAX_EXTRA_PER_OFFICE, per_customer: MAX_EXTRA_TOTAL }, preview,
     });
   }

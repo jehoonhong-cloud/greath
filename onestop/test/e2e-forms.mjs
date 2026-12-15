@@ -41,7 +41,7 @@ assert.equal((await call('/api/req/form?kind=내놓기&type=우주선')).status,
 
 // 사무소 양식 고치기
 let g = (await call('/api/office/form', { token: ta })).j;
-assert.equal(g.version, 0); assert.ok(g.preview['상가 점포'].내놓기.fields.some((x) => x.key === 'premium')); ok('A 양식 처음엔 기본 그대로');
+assert.equal(g.version, 0); assert.ok(g.base['주거']['내놓기'].includes('rooms')); assert.ok(g.preview['상가 점포'].내놓기.fields.some((x) => x.key === 'premium')); ok('A 양식 처음엔 기본 그대로');
 let s = await post('/api/office/form', { hide: ['direction'] }, ta);
 assert.equal(s.status, 400); ok('광고 필수 칸 숨기기 막힘');
 s = await post('/api/office/form', { extra: [{ label: '손님 연락처 남겨 주세요' }] }, ta);

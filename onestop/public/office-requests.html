@@ -16,12 +16,14 @@
   select, input { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; margin-top:8px; }
   .btns { display:flex; gap:8px; } button { font:inherit; flex:1; padding:10px; border:0; border-radius:8px; background:var(--navy); color:#fff; margin-top:8px; cursor:pointer; }
   button.no { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  .ans { background:#f7f5ef; border-radius:8px; padding:10px; margin-top:10px; } .ans h4 { margin:0 0 6px; font-size:13px; }
+  .warn { color:#8a5a00; } .src { color:#888; font-size:12px; }
   .cust { background:#eef6f0; border-radius:8px; padding:10px; margin-top:10px; }
   .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); }
 </style>
 </head>
 <body>
-<header><span><b>원스톱</b> 받은 손님 의뢰</span><a href="/">매물 정리로</a></header>
+<header><span><b>원스톱</b> 받은 손님 의뢰</span><span><a href="/office-form.html" id="formLink" hidden>상담 양식 고치기</a> · <a href="/">매물 정리로</a></span></header>
 <main>
   <p class="note">손님이 AI 비서로 남긴 의뢰예요. 손님이 사무소를 고르고 연락처 전달에 동의하기 전에는 동네와 조건만 보여요. 가능한 방문 시간을 골라 수락하거나 거절해 주세요.</p>
   <div id="list"><p class="note">불러오는 중…</p></div>
@@ -39,6 +41,16 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || '잠시 뒤 다시 해 주세요');
   return j;
 }
+const SRC = { bldg: '건축물대장', land: '토지 정보' };
+function formBox(f) {
+  if (!f) return '';
+  const rows = f.list.map((a) => `<dt>${esc(a.label)}</dt><dd>${esc(a.value)}${esc(a.unit)}${a.src ? ` <span class="src">${esc(SRC[a.src] || '')}</span>` : ''}</dd>`).join('');
+  const extra = f.extra.map((a) => `<dt>${esc(a.label)}</dt><dd>${esc(a.v)}</dd>`).join('');
+  return `<div class="ans"><h4>손님이 적은 내용</h4>${rows ? `<dl>${rows}</dl>` : '<p class="note">적은 칸이 없어요.</p>'}
+    ${extra ? `<h4 style="margin-top:10px">우리 사무소 질문 답</h4><dl>${extra}</dl>` : ''}
+    ${f.missing_ad.length ? `<p class="note warn">광고 전에 확인: ${f.missing_ad.map(esc).join(', ')}</p>` : ''}
+    ${f.ask_later.length ? `<p class="note">상담 때 확인: ${f.ask_later.map(esc).join(', ')}</p>` : ''}</div>`;
+}
 function card(q) {
   const [lab, cls] = LABEL[q.my_status] || [q.my_status, ''];
   const slots = (q.slots || []).map((s) => `${s.date} ${s.time}`);
@@ -47,7 +59,8 @@ function card(q) {
     <dt>면적</dt><dd>${esc(range(q.area_min, q.area_max, (v) => v + '㎡'))}</dd><dt>시기</dt><dd>${esc(q.move_in || '')}</dd>
     <dt>방문 희망</dt><dd>${slots.map(esc).join('<br>') || '-'}</dd><dt>손님 말</dt><dd>${esc(q.memo || '')}</dd>
     ${q.my_slot ? `<dt>약속</dt><dd>${esc(q.my_slot)}</dd>` : ''}</dl>
-  ${q.customer ? `<div class="cust">손님 번호 <b>${esc(q.customer.phone)}</b>${q.customer.addr ? `<br>물건 주소 ${esc(q.customer.addr)}` : ''}</div>` : ''}
+  ${formBox(q.form)}
+  ${q.customer ? `<div class="cust">손님 번호 <b>${esc(q.customer.phone)}</b>${q.customer.addr ? `<br>물건 주소 ${esc(q.customer.addr)}` : ''}${q.customer.bld_nm ? `<br>건물·단지 ${esc(q.customer.bld_nm)}` : ''}</div>` : ''}
   ${q.imported_property_id ? '<p class="note">원스톱 매물로 가져왔어요. <a href="/">매물 정리로 가기</a></p>'
     : q.db_consent ? `<button onclick="importIt(${q.delivery_id})">원스톱 매물로 가져오기</button><div class="err" id="err-${q.delivery_id}"></div>`
     : (q.customer && q.kind === '내놓기') ? '<p class="note">손님이 고객 장부 등록에 동의하면 원스톱 매물로 가져올 수 있어요.</p>' : ''}
@@ -73,6 +86,7 @@ async function load() {
   } catch (e) { document.getElementById('list').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 load();
+api('/api/me').then((m) => { if (m && m.forms_on) document.getElementById('formLink').hidden = false; }).catch(() => {});
 </script>
 </body>
 </html>

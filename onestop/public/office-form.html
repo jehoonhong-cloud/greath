@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상담 양식 고치기 · 원스톱</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; justify-content:space-between; } header b { color:var(--gold); } header a { color:#fff; font-size:14px; }
+  main { max-width:680px; margin:20px auto; padding:0 16px 40px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; font-size:14px; }
+  h2 { font-size:16px; margin:0 0 8px; } h3 { font-size:14px; margin:14px 0 6px; color:#555; }
+  table { width:100%; border-collapse:collapse; } td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; font-size:13px; } th { color:#666; font-weight:400; }
+  td.c, th.c { text-align:center; width:64px; }
+  .ad { color:#8a5a00; font-size:12px; }
+  input[type=text], select { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; margin-top:6px; }
+  .q { border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; font-size:13px; margin-top:6px; } .row label { white-space:nowrap; }
+  button { font:inherit; padding:10px 14px; border:0; border-radius:8px; background:var(--navy); color:#fff; margin-top:10px; cursor:pointer; }
+  button.small { padding:6px 10px; font-size:13px; background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); font-size:14px; margin-top:8px; } .ok { color:#1b6b3a; font-size:14px; margin-top:8px; }
+  .chips span { display:inline-block; background:#f3efe4; border-radius:12px; padding:3px 8px; margin:2px; font-size:12px; }
+</style>
+</head>
+<body>
+<header><span><b>원스톱</b> 상담 양식 고치기</span><a href="/office-requests.html">받은 의뢰로</a></header>
+<main>
+  <p class="note">손님이 AI 비서로 의뢰할 때 쓰는 기본 양식이에요. 우리 사무소에 맞게 칸을 빼거나 꼭 묻게 하고, 질문을 더할 수 있어요. 저장할 때마다 새 판으로 쌓이고, 예전 의뢰는 받을 때의 양식 그대로 보여요.</p>
+  <p class="note">광고에 꼭 들어가는 칸은 뺄 수 없어요. 손님 연락처·주민번호·상세 주소를 묻는 질문은 저장되지 않아요. 손님이 여러 사무소를 고르면 모든 사무소가 뺀 칸만 빠지고, 더한 질문은 손님 한 명에게 모두 합쳐 <span id="lim"></span>개까지 물어요.</p>
+  <div id="app"><p class="note">불러오는 중…</p></div>
+</main>
+<script>
+const token = localStorage.getItem('onestop_token') || '';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const TYPES = { text: '글', num: '숫자', choice: '고르기', yn: '예·아니요' };
+let d;
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = '/login.html'; return; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || '잠시 뒤 다시 해 주세요');
+  return j;
+}
+function fieldRows(keys, hide, req) {
+  return keys.map((k) => { const f = d.fields[k]; return `<tr><td>${esc(f.label)}${f.ad ? ' <span class="ad">광고 필수</span>' : ''}</td>
+    <td class="c"><input type="checkbox" data-hide="${k}" ${hide.has(k) ? 'checked' : ''} ${f.ad ? 'disabled' : ''}></td>
+    <td class="c"><input type="checkbox" data-req="${k}" ${req.has(k) ? 'checked' : ''}></td></tr>`; }).join('');
+}
+function qBox(q, i) {
+  const allTypes = Object.values(d.groups).flat();
+  return `<div class="q" data-q="${i}">
+    <input type="text" class="ql" maxlength="60" placeholder="질문 (예: 이사 날짜를 정하셨나요?)" value="${esc(q.label || '')}">
+    <div class="row"><select class="qt" style="width:auto">${Object.entries(TYPES).map(([v, l]) => `<option value="${v}" ${q.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <input type="text" class="qo" placeholder="고르기 보기, 쉼표로 (예: 1층,2층,상관없음)" value="${esc((q.options || []).join(','))}" style="flex:1"></div>
+    <div class="row">${['내놓기', '찾기'].map((k) => `<label><input type="checkbox" class="qk" value="${k}" ${!q.kinds || q.kinds.includes(k) ? 'checked' : ''}> ${k}</label>`).join('')}</div>
+    <div class="row">물건 종류 (안 고르면 모두): ${allTypes.map((t) => `<label><input type="checkbox" class="qy" value="${esc(t)}" ${(q.types || []).includes(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div>
+    <button class="small" onclick="this.parentElement.remove()">이 질문 빼기</button></div>`;
+}
+function render() {
+  const o = d.override; const hide = new Set(o.hide || []), req = new Set(o.require || []);
+  const seen = new Set();
+  let html = `<section><h2>기본 칸 (${d.version ? d.version + '판' : '기본 그대로'})</h2>`;
+  for (const g of Object.keys(d.groups)) {
+    const keys = [...new Set([...d.base[g]['내놓기'], ...d.base[g]['찾기']])].filter((k) => !seen.has(k));
+    keys.forEach((k) => seen.add(k));
+    if (!keys.length) continue;
+    html += `<h3>${esc(g)} · ${d.groups[g].map(esc).join(', ')}</h3><table><tr><th>칸</th><th class="c">빼기</th><th class="c">꼭 묻기</th></tr>${fieldRows(keys, hide, req)}</table>`;
+  }
+  html += `<p class="note">같은 칸은 한 번만 보여요. 여러 종류에 같이 쓰이는 칸은 한 곳에서 고치면 모두 바뀌어요.</p></section>`;
+  html += `<section><h2>우리 사무소 질문 (${d.limits.per_office}개까지)</h2><div id="qs">${(o.extra || []).map(qBox).join('')}</div>
+    <button class="small" onclick="addQ()">질문 더하기</button></section>`;
+  html += `<section><button onclick="save()">새 판으로 저장</button><div class="err" id="err"></div><div class="ok" id="ok"></div></section>`;
+  html += `<section><h2>손님에게 이렇게 보여요</h2><div class="row"><select id="pk" style="width:auto"><option>내놓기</option><option>찾기</option></select>
+    <select id="pt" style="width:auto">${Object.keys(d.preview).map((t) => `<option>${esc(t)}</option>`).join('')}</select></div><div id="pv" class="chips"></div>
+    <p class="note">저장한 판 기준이에요. 우리 사무소만 고른 손님 기준으로 보여요.</p></section>`;
+  $('app').innerHTML = html;
+  $('pk').onchange = $('pt').onchange = preview; preview();
+}
+function preview() {
+  const f = d.preview[$('pt').value][$('pk').value];
+  $('pv').innerHTML = f ? f.fields.map((x) => `<span>${esc(x.label)}${x.office_required || x.intake ? ' *' : ''}</span>`).join('') + f.extra.map((x) => `<span>${esc(x.label)} (우리 질문)</span>`).join('') : '';
+}
+function addQ() {
+  if ($('qs').children.length >= d.limits.per_office) return;
+  $('qs').insertAdjacentHTML('beforeend', qBox({ type: 'text' }, $('qs').children.length));
+}
+async function save() {
+  $('err').textContent = ''; $('ok').textContent = '';
+  const body = {
+    hide: [...document.querySelectorAll('[data-hide]:checked')].map((c) => c.dataset.hide),
+    require: [...document.querySelectorAll('[data-req]:checked')].map((c) => c.dataset.req),
+    extra: [...document.querySelectorAll('[data-q]')].map((q) => ({
+      label: q.querySelector('.ql').value, type: q.querySelector('.qt').value,
+      options: q.querySelector('.qo').value.split(',').map((x) => x.trim()).filter(Boolean),
+      kinds: [...q.querySelectorAll('.qk:checked')].map((c) => c.value), types: [...q.querySelectorAll('.qy:checked')].map((c) => c.value),
+    })).filter((q) => q.label.trim()),
+  };
+  try { const r = await api('/api/office/form', body); await load(); $('ok').textContent = `${r.version}판으로 저장했어요.`; }
+  catch (e) { $('err').textContent = e.message; }
+}
+async function load() {
+  try { d = await api('/api/office/form'); $('lim').textContent = d.limits.per_customer; render(); }
+  catch (e) { $('app').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+load();
+</script>
+</body>
+</html>

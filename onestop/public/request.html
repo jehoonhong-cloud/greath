@@ -22,6 +22,7 @@
   button:disabled { opacity:.5; }
   .q { display:inline-block; width:20px; height:20px; border-radius:50%; border:1px solid #999; color:#666; font-size:12px; text-align:center; line-height:20px; cursor:pointer; margin-left:4px; }
   .help { background:#f3efe4; border-radius:8px; padding:10px; font-size:13px; line-height:1.6; margin-top:6px; }
+  .tag { font-size:12px; color:#8a5a00; margin-left:4px; } .tag.need { color:var(--red); }
   .note { font-size:13px; color:#666; line-height:1.6; } .err { color:var(--red); font-size:14px; margin-top:10px; } .ok { color:#1b6b3a; font-size:14px; }
   .office { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); font-size:14px; }
   .office input { width:auto; margin-top:3px; } .office small { color:#666; display:block; }
@@ -79,6 +80,13 @@
     <div id="offices" class="note">동을 고르면 가까운 순으로 보여요.</div>
   </section>
 
+  <section id="formSec" hidden>
+    <h2>자세히 알려 주시면 상담이 빨라져요</h2>
+    <p class="note" id="formNote"></p>
+    <div id="formFields"></div>
+    <div id="extraBox" hidden><h2 style="font-size:15px">고른 사무소가 묻는 것</h2><div id="extraFields"></div></div>
+  </section>
+
   <section>
     <h2>4. 휴대폰 인증</h2>
     <label for="phone">휴대폰 번호</label><input id="phone" type="tel" placeholder="010-0000-0000">
@@ -122,6 +130,7 @@ function setKind(k) {
   kind = k;
   [...$('kindSeg').children].forEach((b) => b.classList.toggle('on', b.textContent === k));
   $('addrBox').hidden = k !== '내놓기';
+  loadForm();
   $('priceLabel').textContent = k === '내놓기' ? '원하시는 금액' : '예산';
 }
 function addSlot() {
@@ -137,7 +146,40 @@ async function loadOffices() {
     : '이 구에는 아직 가입한 사무소가 없어요.';
   $('offices').querySelectorAll('input').forEach((c) => c.onchange = () => {
     if ($('offices').querySelectorAll('input:checked').length > meta.max_offices) { c.checked = false; alert(`${meta.max_offices}곳까지 고를 수 있어요`); }
+    loadForm();
   });
+  loadForm();
+}
+let form = null;
+function fieldHtml(f, id) {
+  const mark = f.intake || f.office_required ? '<span class="tag need">꼭</span>' : f.ad ? '<span class="tag">광고에 필요</span>' : '';
+  const unit = f.unit ? ` (${esc(f.unit)})` : '';
+  let input;
+  if (f.type === 'choice' || f.type === 'yn') {
+    const list = f.type === 'yn' ? ['예', '아니요', '모름'] : f.options;
+    input = `<select id="${id}"><option value="">고르기</option>${list.map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
+  } else input = `<input id="${id}" type="${f.type === 'num' ? 'number' : 'text'}" ${f.type === 'num' ? 'inputmode="decimal"' : 'maxlength="60"'}>`;
+  return `<label>${esc(f.label)}${unit} ${mark}</label>${input}${f.help ? `<div class="note">${esc(f.help)}</div>` : ''}`;
+}
+async function loadForm() {
+  if (!meta || !meta.forms_on) return;
+  const offs = [...$('offices').querySelectorAll('input:checked')].map((c) => c.value).join(',');
+  const q = `kind=${encodeURIComponent(kind)}&type=${encodeURIComponent($('ptype').value)}&gu=${encodeURIComponent($('gu').value)}&dong=${encodeURIComponent($('dong').value)}` + (offs ? `&offices=${offs}` : '');
+  const keep = collectAnswers();
+  try { form = await api('/api/req/form?' + q); } catch { form = null; $('formSec').hidden = true; return; }
+  $('formSec').hidden = false;
+  $('formNote').textContent = form.note || '';
+  $('formFields').innerHTML = form.fields.map((f) => fieldHtml(f, 'f_' + f.key)).join('');
+  $('extraFields').innerHTML = form.extra.map((f, i) => fieldHtml(f, 'x_' + i)).join('');
+  $('extraBox').hidden = !form.extra.length;
+  for (const [k, v] of Object.entries(keep.answers)) if ($('f_' + k)) $('f_' + k).value = v;
+}
+function collectAnswers() {
+  const answers = {}, extra = {};
+  if (!form) return { answers, extra };
+  for (const f of form.fields) { const el = $('f_' + f.key); if (el && el.value !== '') answers[f.key] = el.value; }
+  form.extra.forEach((f, i) => { const el = $('x_' + i); if (el && el.value !== '') extra[f.key] = el.value; });
+  return { answers, extra };
 }
 async function loadDongs() { opts($('dong'), await api(`/api/req/areas?gu=${encodeURIComponent($('gu').value)}`)); await loadOffices(); }
 document.addEventListener('click', async (e) => {
@@ -170,6 +212,7 @@ async function submitReq() {
     offices: [...$('offices').querySelectorAll('input:checked')].map((c) => Number(c.value)),
     consent: $('consent').checked, phone: v('phone'), phone_token: phoneToken,
   };
+  if (meta.forms_on) Object.assign(body, collectAnswers());
   if (!phoneToken) { $('err').textContent = '휴대폰 인증을 먼저 해 주세요'; return; }
   $('submit').disabled = true;
   try { const r = await api('/api/req', body); location.href = r.result_url; }
@@ -184,7 +227,7 @@ async function submitReq() {
   setKind('찾기');
   opts($('gu'), meta.gus); opts($('ptype'), meta.property_types); opts($('dtype'), meta.deal_types); opts($('movein'), meta.move_in);
   $('dtype').onchange = () => { $('monthlyBox').hidden = $('dtype').value !== '월세'; };
-  $('gu').onchange = loadDongs; $('dong').onchange = loadOffices;
+  $('gu').onchange = loadDongs; $('dong').onchange = loadOffices; $('ptype').onchange = loadForm;
   addSlot();
   await loadDongs();
 })();

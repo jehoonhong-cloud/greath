@@ -34,3 +34,5 @@ npx wrangler dev --local --port $PORT --persist-to "$STATE" --var ADMIN_TOKEN:te
 DEV=$!
 for i in $(seq 1 40); do curl -s "http://localhost:$PORT/api/map/offices" >/dev/null 2>&1 && break; sleep 0.5; done
 node test/e2e-forms.mjs "http://localhost:$PORT" "$STATE"
+# 화면 사진 (선택): UI_SHOTS=1
+if [ -n "$UI_SHOTS" ]; then node test/ui-shots.mjs "http://localhost:$PORT" /tmp/onestop-shots testadmin; fi
