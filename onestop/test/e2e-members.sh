@@ -30,7 +30,7 @@ node test/e2e-onestop.mjs "http://localhost:$PORT" "$STATE"
 
 # 3) 2단계 양식 켜고 같은 DB로 다시 띄워 시험
 kill $DEV 2>/dev/null || true; wait $DEV 2>/dev/null || true
-npx wrangler dev --local --port $PORT --persist-to "$STATE" --var ADMIN_TOKEN:testadmin --var MEMBERS_ON:on --var REQUESTS_ON:on --var FORMS_ON:on --var SMS_MODE:mock --var DATA_KEY:"$KEY" >"$STATE/dev2.log" 2>&1 &
+npx wrangler dev --local --port $PORT --persist-to "$STATE" --var ADMIN_TOKEN:testadmin --var MEMBERS_ON:on --var REQUESTS_ON:on --var FORMS_ON:on --var FILL_MODE:mock --var SMS_MODE:mock --var DATA_KEY:"$KEY" >"$STATE/dev2.log" 2>&1 &
 DEV=$!
 for i in $(seq 1 40); do curl -s "http://localhost:$PORT/api/map/offices" >/dev/null 2>&1 && break; sleep 0.5; done
 node test/e2e-forms.mjs "http://localhost:$PORT" "$STATE"

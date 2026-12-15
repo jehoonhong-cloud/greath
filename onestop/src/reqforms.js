@@ -5,6 +5,7 @@ import {
   MAX_EXTRA_PER_OFFICE, MAX_EXTRA_TOTAL, BASE_FORMS,
 } from './forms.js';
 import { seal, unseal } from './reqlib.js';
+import { fillFromAddress, searchJuso, cleanJuso, mockFetcher, underLimit, signFill, verifySrc } from './fill.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -28,7 +29,7 @@ export async function prepareAnswers(env, r, b) {
   const overrides = await latestOverrides(env, r.offices);
   const form = buildForm(r.kind, r.property_type, { overrides });
   if (!form) return { errs: ['물건 종류를 골라 주세요'] };
-  const chk = checkAnswers(form, b.answers || {}, b.extra || {});
+  const chk = checkAnswers(form, await verifySrc(env, b.answers || {}, b.fill_sig || {}), b.extra || {});
   // 사무소별로 상담 때 확인할 것: 그 사무소가 필수로 한 칸 중 빈 것 + 상한 때문에 못 물은 질문
   const askLater = {};
   for (const ov of overrides) {
@@ -106,6 +107,35 @@ export async function handleOfficeForm(req, env, url, who) {
       if (r.meta.changes === 1) return json({ ok: true, version: cur.version + 1, override: o });
     }
     return json({ error: '잠시 뒤 다시 저장해 주세요' }, 409);
+  }
+  return json({ error: 'not found' }, 404);
+}
+
+// 손님: 주소 찾기 → 공공 API로 칸 미리 채우기 (2단계 A). 내놓기 의뢰에서만 씀
+export async function handleFillPublic(req, env, url, ipHash) {
+  const p = url.pathname;
+  if (p !== '/api/req/addr' && p !== '/api/req/fill') return null;
+  if (!formsOn(env)) return json({ error: 'not found' }, 404);
+  const mock = env.FILL_MODE === 'mock';
+  const fetcher = mock ? mockFetcher() : fetch;
+  if (mock) env = { ...env, JUSO_SEARCH_KEY: 'mock', DATA_GO_KR_BLDG_KEY: 'mock', VWORLD_API_KEY: 'mock' };
+  if (!(await underLimit(env, ipHash))) return json({ error: '조회가 많아요. 잠시 뒤 다시 하시거나 직접 적어 주세요' }, 429);
+  if (p === '/api/req/addr' && req.method === 'GET') {
+    const q = String(url.searchParams.get('q') || '').trim();
+    if (q.length < 2 || q.length > 60) return json({ error: '주소를 2자 이상 적어 주세요' }, 400);
+    try { return json(await searchJuso(env, q, fetcher)); }
+    catch { return json({ error: '지금은 주소 찾기가 안 돼요. 주소를 직접 적어 주세요', list: [] }, 503); }
+  }
+  if (p === '/api/req/fill' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const juso = cleanJuso(b.juso);
+    if (!juso) return json({ error: '주소를 목록에서 골라 주세요' }, 400);
+    if (!REQ_TYPES.includes(b.type)) return json({ error: '물건 종류를 골라 주세요' }, 400);
+    const short = (v) => String(v || '').replace(/\s/g, '').slice(0, 12);
+    if (/[^0-9A-Za-z가-힣\-]/.test(short(b.dong) + short(b.ho))) return json({ error: '동·호는 숫자와 글자로만 적어 주세요' }, 400);
+    const r = await fillFromAddress(env, { juso, type: b.type, dong: short(b.dong), ho: short(b.ho) }, { fetcher });
+    // 손님 화면용: 실패 이유는 쉬운 말로만
+    return json({ answers: r.answers, fill_sig: await signFill(env, r.answers), show: r.show, area_m2: r.area_m2, missing_note: r.failed.length ? '일부는 공공 자료에서 못 찾았어요. 아는 만큼 적어 주세요.' : '' });
   }
   return json({ error: 'not found' }, 404);
 }

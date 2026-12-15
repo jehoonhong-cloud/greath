@@ -62,6 +62,16 @@
     <div id="addrBox" hidden>
       <label>물건 주소 <span class="q" data-f="addr">?</span></label><input id="addr" type="text" placeholder="예: 서울 강서구 마곡동 000-0 0동 000호">
       <div class="help" id="h-addr" hidden></div>
+      <div id="findBox" hidden>
+        <div class="row"><input id="addrQ" type="text" placeholder="도로명이나 건물 이름 (예: 시험로 1)"><button class="small" onclick="findAddr()" style="flex:0 0 auto">주소 찾기</button></div>
+        <div id="addrList"></div>
+        <div id="pickBox" hidden>
+          <div class="note" id="picked"></div>
+          <div class="row"><input id="fDong" type="text" maxlength="12" placeholder="동 (없으면 비움)"><input id="fHo" type="text" maxlength="12" placeholder="호 (없으면 비움)"></div>
+          <button class="small" onclick="fillFromAddr()">공공 자료로 채우기</button>
+        </div>
+        <div class="help" id="fillShow" hidden></div>
+      </div>
     </div>
     <label>사무소에 전할 말 (300자) <span class="q" data-f="memo">?</span></label><textarea id="memo" maxlength="300"></textarea>
     <div class="help" id="h-memo" hidden></div>
@@ -130,6 +140,7 @@ function setKind(k) {
   kind = k;
   [...$('kindSeg').children].forEach((b) => b.classList.toggle('on', b.textContent === k));
   $('addrBox').hidden = k !== '내놓기';
+  if (meta && meta.forms_on) $('findBox').hidden = k !== '내놓기';
   loadForm();
   $('priceLabel').textContent = k === '내놓기' ? '원하시는 금액' : '예산';
 }
@@ -150,7 +161,33 @@ async function loadOffices() {
   });
   loadForm();
 }
-let form = null;
+let form = null, filled = {}, fillSig = {}, pickedJuso = null;
+async function findAddr() {
+  $('err').textContent = '';
+  try {
+    const list = await api('/api/req/addr?q=' + encodeURIComponent($('addrQ').value.trim()));
+    $('addrList').innerHTML = list.length ? list.map((j, i) => `<label class="office"><input type="radio" name="jp" value="${i}"><span><b>${esc(j.roadAddr)}</b><small>${esc(j.jibunAddr)}</small></span></label>`).join('') : '<p class="note">찾는 주소가 없어요. 위 칸에 직접 적어 주세요.</p>';
+    $('addrList').querySelectorAll('input').forEach((r) => r.onchange = () => {
+      pickedJuso = list[Number(r.value)]; $('pickBox').hidden = false; $('picked').textContent = pickedJuso.roadAddr;
+    });
+  } catch (e) { $('addrList').innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+function applyFilled() {
+  for (const [k, a] of Object.entries(filled)) { const el = $('f_' + k); if (el && el.value === '') el.value = a.v; }
+}
+async function fillFromAddr() {
+  if (!pickedJuso) return;
+  try {
+    const r = await api('/api/req/fill', { juso: pickedJuso, type: $('ptype').value, dong: $('fDong').value, ho: $('fHo').value });
+    filled = r.answers; fillSig = r.fill_sig || {};
+    applyFilled();
+    if (r.area_m2 && !$('amin').value && !$('amax').value) { $('amin').value = r.area_m2; $('amax').value = r.area_m2; }
+    $('addr').value = [pickedJuso.roadAddr, $('fDong').value && $('fDong').value.replace(/동$/, '') + '동', $('fHo').value && $('fHo').value.replace(/호$/, '') + '호'].filter(Boolean).join(' ');
+    $('fillShow').hidden = false;
+    $('fillShow').innerHTML = (r.show.items.length ? r.show.items.map((x) => `${esc(x.label)}: <b>${esc(x.value)}</b> <small>(${esc(x.src)})</small>`).join('<br>') : '공공 자료에서 찾지 못했어요.')
+      + `<br><small>${esc(r.show.checked_on)} 조회 · ${esc(r.show.note)}</small>${r.missing_note ? `<br><small>${esc(r.missing_note)}</small>` : ''}`;
+  } catch (e) { $('err').textContent = e.message; }
+}
 function fieldHtml(f, id) {
   const mark = f.intake || f.office_required ? '<span class="tag need">꼭</span>' : f.ad ? '<span class="tag">광고에 필요</span>' : '';
   const unit = f.unit ? ` (${esc(f.unit)})` : '';
@@ -172,14 +209,19 @@ async function loadForm() {
   $('formFields').innerHTML = form.fields.map((f) => fieldHtml(f, 'f_' + f.key)).join('');
   $('extraFields').innerHTML = form.extra.map((f, i) => fieldHtml(f, 'x_' + i)).join('');
   $('extraBox').hidden = !form.extra.length;
-  for (const [k, v] of Object.entries(keep.answers)) if ($('f_' + k)) $('f_' + k).value = v;
+  for (const [k, v] of Object.entries(keep.answers)) if ($('f_' + k)) $('f_' + k).value = typeof v === 'object' ? v.v : v;
+  applyFilled();
 }
 function collectAnswers() {
   const answers = {}, extra = {};
   if (!form) return { answers, extra };
-  for (const f of form.fields) { const el = $('f_' + f.key); if (el && el.value !== '') answers[f.key] = el.value; }
+  for (const f of form.fields) {
+    const el = $('f_' + f.key); if (!el || el.value === '') continue;
+    const a = filled[f.key];
+    answers[f.key] = a && String(a.v) === el.value ? a : el.value; // 고치지 않은 값만 출처 유지
+  }
   form.extra.forEach((f, i) => { const el = $('x_' + i); if (el && el.value !== '') extra[f.key] = el.value; });
-  return { answers, extra };
+  return { answers, extra, fill_sig: fillSig };
 }
 async function loadDongs() { opts($('dong'), await api(`/api/req/areas?gu=${encodeURIComponent($('gu').value)}`)); await loadOffices(); }
 document.addEventListener('click', async (e) => {
@@ -212,7 +254,7 @@ async function submitReq() {
     offices: [...$('offices').querySelectorAll('input:checked')].map((c) => Number(c.value)),
     consent: $('consent').checked, phone: v('phone'), phone_token: phoneToken,
   };
-  if (meta.forms_on) Object.assign(body, collectAnswers());
+  if (meta.forms_on) Object.assign(body, kind === '내놓기' ? collectAnswers() : { ...collectAnswers(), fill_sig: {} });
   if (!phoneToken) { $('err').textContent = '휴대폰 인증을 먼저 해 주세요'; return; }
   $('submit').disabled = true;
   try { const r = await api('/api/req', body); location.href = r.result_url; }

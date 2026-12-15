@@ -316,3 +316,18 @@ CREATE TABLE IF NOT EXISTS office_forms (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (office_id, version)
 );
+
+-- 2단계 A: 공공 API 보관본 (24시간). 열쇠는 HMAC(주소 안 보임), 내용은 암호화, 시각은 1시간 단위
+CREATE TABLE IF NOT EXISTS api_cache (
+  k    TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  hour TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_api_cache_hour ON api_cache(hour);
+-- 손님 주소 조회 수 (접속 주소 해시, 1시간 단위)
+CREATE TABLE IF NOT EXISTS fill_log (
+  ip_hash TEXT NOT NULL,
+  hour    TEXT NOT NULL,
+  n       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (ip_hash, hour)
+);

@@ -6,7 +6,7 @@ import {
   KINDS, MOVE_IN, MAX_OFFICES, REQUEST_DAYS, CONSENT_VERSION, CONSENT_TEXT, AI_NOTICE, PRICE_REFUSAL, BLOCKED_INPUT,
   FIELD_HELP, hasContact, isPriceQuestion, checkRequest, officeView, seal, unseal, maskPhone, CONTACT_CONSENT_TEXT, DB_CONSENT_TEXT,
 } from './reqlib.js';
-import { formsOn, prepareAnswers, officeAnswers, sealAnswers, unsealAnswers, handleFormsPublic, handleOfficeForm } from './reqforms.js';
+import { formsOn, prepareAnswers, officeAnswers, sealAnswers, unsealAnswers, handleFormsPublic, handleOfficeForm, handleFillPublic } from './reqforms.js';
 import { REQ_TYPES, FORMS_GROUPS, answersToProperty } from './forms.js';
 export { handleOfficeForm };
 
@@ -142,6 +142,8 @@ export async function handleRequestsPublic(req, env, url) {
   }
 
   if (!env.DATA_KEY) return json({ error: '아직 의뢰를 받을 준비가 안 됐어요 (암호화 키 없음)' }, 503);
+  const fl = await handleFillPublic(req, env, url, await sha256('ip:' + ip(req)));
+  if (fl) return fl;
 
   if (p === '/api/req/phone/start' && req.method === 'POST') {
     const b = await req.json();
@@ -332,6 +334,9 @@ export async function purgeExpired(env) {
     env.DB.prepare(`DELETE FROM member_sessions WHERE expires_at < datetime('now')`),
     // 승인·거절 안 된 채 30일 지난 가입 서류 사진도 지움
     env.DB.prepare(`DELETE FROM member_docs WHERE created_at < datetime('now', '-30 days')`),
+    // 공공 API 보관본은 24시간, 조회 수 기록은 하루
+    env.DB.prepare(`DELETE FROM api_cache WHERE hour < strftime('%Y-%m-%dT%H', 'now', '-24 hours')`),
+    env.DB.prepare(`DELETE FROM fill_log WHERE hour < strftime('%Y-%m-%dT%H', 'now', '-1 day')`),
   ]);
   return due.length;
 }

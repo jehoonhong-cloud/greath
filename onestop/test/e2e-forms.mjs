@@ -78,9 +78,25 @@ async function verify(phone) {
 }
 const phone = '010-6060-1212';
 const extraKeys = f.extra.map((q) => q.key);
-const ans = { bld_nm: '마곡시험타워', floor: '7', rooms: 3, baths: 2, total_floor: { v: 15, src: 'bldg' }, options: '에어컨' };
+// 주소로 공공 자료 채우기 (FILL_MODE=mock 가짜 응답, 바깥 접속 없음)
+const al = await call('/api/req/addr?q=' + encodeURIComponent('시험로 1'));
+assert.equal(al.status, 200); assert.equal(al.j[0].bdNm, '시험타워'); ok('손님 주소 찾기');
+assert.equal((await post('/api/req/fill', { juso: { admCd: 'x' }, type: '아파트' })).status, 400); ok('목록에 없는 주소 모양은 거절');
+const fl = await post('/api/req/fill', { juso: al.j[0], type: '아파트', ho: '701호' });
+assert.equal(fl.status, 200, JSON.stringify(fl.j));
+assert.equal(fl.j.answers.total_floor.v, 15); assert.equal(fl.j.answers.floor.v, '7'); assert.equal(fl.j.area_m2, 84.97); ok('호까지 넣으면 층·전용면적·총 층수가 채워짐');
+assert.deepEqual(fl.j.show.items.map((x) => x.label), ['건물 이름', '호', '층', '전용면적', '사용승인 연도']);
+assert.ok(fl.j.show.note.includes('실제와 다를 수 있어요') && !JSON.stringify(fl.j.show).match(/가격|공시|소유/)); ok('손님 화면엔 건물·층·호·면적·연도만, 가격 없음');
+const cacheRows = db('SELECT k, body, hour FROM api_cache');
+assert.ok(cacheRows.length >= 2 && cacheRows.every((c) => /^[0-9a-f]{64}$/.test(c.k) && !c.body.includes('시험타워') && /^\d{4}-\d\d-\d\dT\d\d$/.test(c.hour))); ok('보관본은 열쇠 HMAC·내용 암호화·1시간 단위');
+const n0 = cacheRows.length;
+await post('/api/req/fill', { juso: al.j[0], type: '아파트', ho: '701' });
+assert.equal(db('SELECT COUNT(*) AS n FROM api_cache')[0].n, n0); ok('같은 주소는 보관본으로 (새 조회 없음)');
+const land = await post('/api/req/fill', { juso: al.j[0], type: '토지' });
+assert.equal(land.j.answers.jimok.v, '대'); assert.equal(land.j.answers.zoning.v, '제2종일반주거지역'); ok('토지는 지목·용도지역이 채워짐');
+const ans = { ...fl.j.answers, bld_nm: '마곡시험타워', rooms: 3, baths: 2, options: '에어컨', parking: { v: 999, src: 'bldg' } };
 const extra = Object.fromEntries(extraKeys.map((k, i) => [k, f.extra[i].type === 'yn' ? '예' : `답${i}`]));
-const reqBody = { kind: '내놓기', gu: '강서구', dong: '마곡동', property_type: '아파트', deal_type: '매매', price_max: 90000, move_in: '협의',
+const reqBody = { fill_sig: fl.j.fill_sig, kind: '내놓기', gu: '강서구', dong: '마곡동', property_type: '아파트', deal_type: '매매', price_max: 90000, move_in: '협의',
   memo: '', addr: '서울 강서구 마곡동 777-7 시험타워 701호', slots, offices: [A, B, G], consent: true, phone, answers: ans, extra };
 let token = await verify(phone);
 assert.equal((await post('/api/req', { ...reqBody, phone_token: token, answers: { ...ans, rooms: '셋' } })).status, 400); ok('숫자 칸에 글자면 거절');
@@ -94,6 +110,7 @@ assert.equal(row.form_ver, 1);
 assert.ok(!JSON.stringify(row).includes('마곡시험타워')); ok('단지 이름은 암호문으로만 저장');
 assert.ok(JSON.parse(row.missing_ad).includes('direction')); ok('빈 광고 필수 칸 기록');
 assert.equal(JSON.parse(row.answers).total_floor.src, 'bldg'); ok('대장에서 온 값은 출처 기록');
+assert.equal(JSON.parse(row.answers).parking.v, 999); assert.notEqual(JSON.parse(row.answers).parking.src, 'bldg'); ok('서버가 가져오지 않은 값은 출처 떼고 저장');
 const dl = db(`SELECT office_id, office_form_ver, extra_answers, ask_later FROM deliveries WHERE request_id = ${sub.j.id}`);
 assert.equal(dl.find((d) => d.office_id === A).office_form_ver, 1); ok('사무소 양식 판 번호 기록');
 
@@ -139,4 +156,8 @@ await post('/api/admin/req/purge', {}, ADMIN);
 const gone = db(`SELECT answers, missing_ad FROM requests WHERE id = ${t2}`)[0];
 assert.equal(gone.answers, null); ok('만료되면 종류별 답도 지움');
 
+// 조회 한도: 한 접속당 한 시간 20번
+let last = 200, tries = 0;
+while (last !== 429 && tries < 30) { last = (await call('/api/req/addr?q=' + encodeURIComponent('시험로 1'))).status; tries++; }
+assert.equal(last, 429); ok('주소 조회는 한 시간 20번까지');
 console.log(`2단계 양식 끝까지 시험 ${passed}개 통과`);
