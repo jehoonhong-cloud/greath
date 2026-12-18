@@ -258,6 +258,7 @@ export function answersToProperty(open = {}, priv = {}) {
     floor: v('floor'), rooms: v('rooms'), baths: v('baths'), direction: v('direction'),
     maintenance_fee: v('maint_fee'), parking_cnt: v('parking'), grnd_flr_cnt: v('total_floor'), use_apr_day: v('use_apr_day'),
     bld_nm: v('bld_nm'), main_purps: v('main_purps'), tot_area: v('tot_area'), ugrnd_flr_cnt: v('ugrnd_floor'),
+    hhld_cnt: v('households'),
   };
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== null && x !== undefined));
 }

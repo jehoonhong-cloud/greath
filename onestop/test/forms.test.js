@@ -104,6 +104,7 @@ assert.equal(shown[0].src, 'bldg');
 assert.equal(BASE_VERSION, 1);
 
 // 원스톱 매물 칸으로
+assert.equal(answersToProperty({ households: { v: 8 } }).hhld_cnt, 8, '가구 수는 매물 hhld_cnt로');
 assert.deepEqual(answersToProperty({ rooms: { v: 3 }, maint_fee: { v: 15 }, direction: { v: '남' } }, { bld_nm: { v: 'A' } }),
   { rooms: 3, direction: '남', maintenance_fee: 15, bld_nm: 'A' });
 
