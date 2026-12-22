@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS properties (
   unit_purps      TEXT,            -- 호실 용도(전유부). 광고 종류는 이 값 우선
   parking_note    TEXT,            -- 예: 단지 전체
   ad_desc         TEXT,            -- 광고에 들어가는 설명
+  -- 토지 (0002)
+  jimok           TEXT,            -- 지목 (법정 28종만)
+  land_area_m2    REAL,            -- 토지 면적(㎡)
+  zoning          TEXT,            -- 용도지역
+  road_side       TEXT,            -- 도로 접함
   memo            TEXT,            -- 내부 메모(광고에 안 나감)
   status          TEXT NOT NULL DEFAULT '접수', -- 접수 / 광고중 / 거래완료 / 취소
   created_at      TEXT NOT NULL DEFAULT (datetime('now')),

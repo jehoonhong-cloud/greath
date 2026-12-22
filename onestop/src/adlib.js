@@ -3,6 +3,7 @@
 // - 한방은 권장(필수 아님). 기본 틀 = 한방 매물관리 목록(엑셀저장) 칸 순서 (12/15 사장님이 보낸 화면 기준)
 // - 손님 번호·이름·내부 메모는 묶음에 넣지 않음
 import { adFacts, checkRequired } from './lib.js';
+import { landHold, HANBANG_LAND_SPEC_CONFIRMED } from './landlib.js';
 
 export const FREE_MONTHS_DEFAULT = 2;
 export const BATCH_HOUR_KST = 6;
@@ -122,10 +123,13 @@ export function toCsv(template, props) {
 }
 
 // 묶음에 넣을지: 광고 필수 칸이 다 있어야 넣음. 빠지면 다음 묶음으로 (채워지면 그때 들어감)
-export function splitReady(props, office) {
+// 토지: 한방 규격 확인 전 '규격 확인 대기', 확인 뒤 지목·㎡ 면적 없으면 '필수 칸 누락' (스위치와 상관없이 항상)
+export function splitReady(props, office, landConfirmed = HANBANG_LAND_SPEC_CONFIRMED) {
   const ready = [];
   const held = [];
   for (const p of props) {
+    const lh = landHold(p, landConfirmed);
+    if (lh) { held.push({ id: p.id, addr: p.road_addr || p.jibun_addr || '', missing: lh.missing, hold: lh.hold }); continue; }
     const { ok, missing } = checkRequired(adFacts(p, office));
     if (ok) ready.push(p); else held.push({ id: p.id, addr: p.road_addr || p.jibun_addr || '', missing });
   }

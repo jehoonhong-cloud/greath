@@ -10,6 +10,7 @@ import { formsOn } from './reqforms.js';
 import { handleOfficeAds, runAdBatches } from './adbatch.js';
 import { dealsForProperty, mockRtmsFetcher } from './deals.js';
 import { searchJuso, mockFetcher } from './fill.js';
+import { checkLandPatch, landHold, landAreaM2 } from './landlib.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -138,6 +139,7 @@ const PROPERTY_FIELDS = [
   'grnd_flr_cnt', 'ugrnd_flr_cnt', 'use_apr_day', 'parking_cnt', 'elevator_cnt', 'hhld_cnt', 'deal_type', 'price',
   'monthly_rent', 'maintenance_fee', 'floor', 'direction', 'rooms', 'baths', 'move_in', 'memo',
   'unit_purps', 'parking_note', 'ad_desc',
+  'jimok', 'land_area_m2', 'zoning', 'road_side', // 토지 (0002 반영 뒤에만 값이 들어옴)
 ];
 
 async function saveInquiry(env, body, who) {
@@ -151,6 +153,9 @@ async function saveInquiry(env, body, who) {
   ).bind(who.office_id, c.name, phone, c.consent_note || '통화 중 구두 동의').run();
   const cust = await env.DB.prepare('SELECT id FROM customers WHERE office_id = ? AND phone = ?').bind(who.office_id, phone).first();
   const p = body.property || {};
+  const landErrs = checkLandPatch(p);
+  if (landErrs.length) throw new Error(landErrs.join(' / '));
+  if (p.land_area_m2 !== undefined && p.land_area_m2 !== '' && p.land_area_m2 !== null) p.land_area_m2 = landAreaM2(p.land_area_m2);
   const cols = PROPERTY_FIELDS.filter((k) => p[k] !== undefined && p[k] !== '');
   const res = await env.DB.prepare(
     `INSERT INTO properties (office_id, customer_id, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})`,
@@ -249,16 +254,23 @@ export default {
       }
       if (url.pathname === '/api/inquiries' && req.method === 'GET') {
         const r = await env.DB.prepare(
-          `SELECT p.id, p.road_addr, p.dong_nm, p.ho_nm, p.main_purps, p.deal_type, p.price, p.monthly_rent, p.status,
-                  p.created_at, c.name, c.phone
+          `SELECT p.*, c.name, c.phone
              FROM properties p JOIN customers c ON c.id = p.customer_id WHERE p.office_id = ? ORDER BY p.id DESC LIMIT 100`,
         ).bind(who.office_id).all();
-        return json(r.results);
+        // p.* 로 읽어 0002 전·후 DB 모두 동작. 화면엔 예전 칸 + 토지 묶음 상태(ad_hold)만 내보냄
+        const LIST_COLS = ['id', 'road_addr', 'dong_nm', 'ho_nm', 'main_purps', 'deal_type', 'price', 'monthly_rent', 'status', 'created_at', 'name', 'phone'];
+        return json(r.results.map((x) => {
+          const lh = landHold(x);
+          return { ...Object.fromEntries(LIST_COLS.map((k) => [k, x[k]])), ad_hold: lh ? lh.hold : null, ad_hold_missing: lh ? lh.missing : [] };
+        }));
       }
       const pm = url.pathname.match(/^\/api\/properties\/(\d+)$/);
       if (pm && req.method === 'PATCH') {
         if (!(await ownProperty(env, Number(pm[1]), who))) return json({ error: '매물을 찾을 수 없어요' }, 404);
         const p = await req.json();
+        const landErrs = checkLandPatch(p);
+        if (landErrs.length) return json({ error: landErrs.join(' / ') }, 400);
+        if (p.land_area_m2 !== undefined && p.land_area_m2 !== '' && p.land_area_m2 !== null) p.land_area_m2 = landAreaM2(p.land_area_m2);
         const cols = PROPERTY_FIELDS.filter((k) => p[k] !== undefined);
         if (cols.length) {
           await env.DB.prepare(`UPDATE properties SET ${cols.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)

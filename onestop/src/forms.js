@@ -1,6 +1,7 @@
 // 2단계: 물건 종류별 상담 양식 (칸 사전 → 기본 양식 판 → 사무소 덮어쓰기 판). DB 없이 시험 가능한 부분
 // 근거: 공인중개사법 시행령 17조의2 ② 인터넷 표시·광고 명시사항(ad), 중개대상물 확인·설명서 Ⅰ주거 Ⅱ비주거 Ⅲ토지 구분
 import { hasContact, BLOCKED_INPUT } from './reqlib.js';
+import { landAnswersToCols } from './landlib.js';
 
 export const FORMS_GROUPS = {
   주거: ['아파트', '오피스텔(주거)', '빌라', '단독·다가구'],
@@ -260,6 +261,7 @@ export function answersToProperty(open = {}, priv = {}) {
     bld_nm: v('bld_nm'), main_purps: v('main_purps'), tot_area: v('tot_area'), ugrnd_flr_cnt: v('ugrnd_floor'),
     hhld_cnt: v('households'),
   };
+  Object.assign(out, landAnswersToCols(v)); // 토지 칸 (0002): 법정 지목·㎡ 숫자만, 아니면 빈칸
   return Object.fromEntries(Object.entries(out).filter(([, x]) => x !== null && x !== undefined));
 }
 
