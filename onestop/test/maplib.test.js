@@ -5,11 +5,11 @@ import {
   diffOffices, checkAddrGu, viewBox, MAX_HALF, MAX_MISSING,
 } from '../src/maplib.js';
 
-// 서울시 landBizInfo 실제 응답 한 줄 (2026-12-13 샘플)
-const row = { SYS_REG_NO: '116802023000127', SGG_CD: '11680', STDG_CD: '1168011400', CGG_CD: '강남구', LGL_DONG_NM: '일원동', ADDR: '서울특별시 강남구 일원로 43 1층[1호](일원동)', REST_BRKR_INFO: '11680-2023-00099', MDT_BSNS_NM: '정주원', BZMN_CONM: '개포이안공인중개사사무소', TELNO: '02-538-7800,02-561-0808', STTS_SE: '영업중', ROAD_CD: '116803122009', BMNO: '00043', BSNO: '00000' };
+// 서울시 landBizInfo 실제 응답 한 줄 (형식 예시, 값은 가짜)
+const row = { SYS_REG_NO: '116802023000999', SGG_CD: '11680', STDG_CD: '1168011400', CGG_CD: '강남구', LGL_DONG_NM: '일원동', ADDR: '서울특별시 강남구 일원로 43 1층[1호](일원동)', REST_BRKR_INFO: '11680-2023-00999', MDT_BSNS_NM: '홍길동', BZMN_CONM: '예시공인중개사사무소', TELNO: '02-000-1111,02-000-2222', STTS_SE: '영업중', ROAD_CD: '116803122009', BMNO: '00043', BSNO: '00000' };
 const o = normalizeSeoulRow(row);
-assert.equal(o.name, '개포이안공인중개사사무소');
-assert.equal(o.tel, '02-538-7800');
+assert.equal(o.name, '예시공인중개사사무소');
+assert.equal(o.tel, '02-000-1111');
 assert.equal(o.bld_mnnm, '43'); assert.equal(o.bld_slno, '0'); assert.equal(o.udrt_yn, '0');
 assert.equal(normalizeSeoulRow({ ...row, ADDR: '서울특별시 강남구 강남대로 지하 396' }).udrt_yn, '1');
 assert.ok(isVisible(o)); assert.ok(!isVisible({ ...o, status: '휴업' }));
