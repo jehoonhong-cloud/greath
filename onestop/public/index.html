@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원스톱 매물 광고</title>
+<style>
+  :root { --navy:#13213c; --gold:#c8a96a; --bg:#f6f5f1; --line:#e2ded4; --red:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:var(--bg); color:#1d1d1f; }
+  header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; justify-content:space-between; align-items:center; }
+  header b { color:var(--gold); }
+  main { max-width:980px; margin:0 auto; padding:20px; display:grid; gap:16px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; }
+  h2 { margin:0 0 12px; font-size:17px; }
+  h2 span { display:inline-block; width:24px; height:24px; border-radius:50%; background:var(--navy); color:#fff; text-align:center; line-height:24px; font-size:13px; margin-right:6px; }
+  input, select, textarea { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:8px; width:100%; }
+  button { white-space:nowrap; flex-shrink:0; font:inherit; padding:9px 16px; border:0; border-radius:8px; background:var(--navy); color:#fff; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  .row { display:flex; gap:8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; }
+  label { font-size:13px; color:#555; display:block; }
+  .results li { padding:8px; border-bottom:1px solid var(--line); cursor:pointer; list-style:none; }
+  .results li:hover { background:#faf8f2; }
+  .results { padding:0; margin:8px 0 0; max-height:260px; overflow:auto; }
+  .facts { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:6px 16px; font-size:14px; }
+  .facts div b { color:#666; font-weight:500; margin-right:6px; }
+  .hidden { display:none; }
+  .ad { border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:10px; }
+  .ad pre { white-space:pre-wrap; font-family:inherit; font-size:14px; margin:8px 0; }
+  .warn { color:var(--red); font-size:13px; }
+  .ok { color:#1b6e3a; font-size:13px; }
+  .note { font-size:12px; color:#777; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { border-bottom:1px solid var(--line); padding:6px; text-align:left; }
+</style>
+</head>
+<body>
+<header><div><b>원스톱</b> 매물 광고</div><div class="note" style="color:#cfd6e4" id="officeName"></div></header>
+<main>
+  <section>
+    <h2><span>1</span>주소 검색</h2>
+    <div class="row">
+      <input id="q" placeholder="예: 마곡중앙로 59-17, 마곡동 757">
+      <button onclick="search()">검색</button>
+    </div>
+    <ul class="results" id="results"></ul>
+  </section>
+
+  <section id="s2" class="hidden">
+    <h2><span>2</span>물건지 정보 (건축물대장)</h2>
+    <div id="picked" style="margin-bottom:10px;font-weight:600"></div>
+    <div class="row" style="margin-bottom:10px">
+      <input id="dong" placeholder="동 (아파트·오피스텔만)">
+      <input id="ho" placeholder="호 (전용면적 조회)">
+      <button class="ghost" onclick="lookup()">다시 조회</button>
+    </div>
+    <div class="facts" id="facts"></div>
+    <div class="warn" id="bldWarn"></div>
+    <div style="margin-top:14px"><button onclick="show('s3')">고객 정보 DB 쌓기</button></div>
+  </section>
+
+  <section id="s3" class="hidden">
+    <h2><span>3</span>고객 조건 입력</h2>
+    <div class="grid">
+      <div><label>손님 이름</label><input id="c_name"></div>
+      <div><label>연락처</label><input id="c_phone" placeholder="010-"></div>
+      <div><label>거래 형태</label><select id="deal_type"><option>매매</option><option>전세</option><option>월세</option><option>단기</option></select></div>
+      <div><label>가격 / 보증금 (만원)</label><input id="price" type="number"></div>
+      <div><label>월세 (만원)</label><input id="monthly_rent" type="number"></div>
+      <div><label>관리비 (만원)</label><input id="maintenance_fee" type="number"></div>
+      <div><label>해당 층</label><input id="floor" placeholder="예: 5층, 중층"></div>
+      <div><label>방향 (기준 포함)</label><input id="direction" placeholder="예: 남향(거실 기준)"></div>
+      <div><label>방 수</label><input id="rooms" type="number"></div>
+      <div><label>욕실 수</label><input id="baths" type="number"></div>
+      <div><label>입주 가능일</label><input id="move_in" placeholder="즉시 / 협의 / 2027-02-01"></div>
+      <div><label>전용면적 (㎡, 대장 값 자동)</label><input id="excl_area" type="number" step="0.01"></div>
+      <div><label>주차대수 (대장에 없으면 입력)</label><input id="parking_cnt" type="number"></div>
+    </div>
+    <div style="margin-top:10px"><label>광고 설명 (광고에 들어가요)</label><textarea id="ad_desc" rows="2" placeholder="예: 마곡나루역 도보 5분, 채광 좋아요"></textarea></div>
+    <div style="margin-top:10px"><label>내부 메모 (광고에 안 나가요)</label><textarea id="memo" rows="2"></textarea></div>
+    <label style="margin-top:10px"><input type="checkbox" id="consent" style="width:auto"> 손님께 연락처·매물 정보를 광고 진행 목적으로 보관한다고 안내하고 동의를 받았어요</label>
+    <div style="margin-top:12px"><button onclick="save()">저장</button> <span id="saved" class="ok"></span></div>
+  </section>
+
+  <section id="s4" class="hidden">
+    <h2><span>4</span>광고처 고르고 완성본 만들기</h2>
+    <div class="grid" id="channels"></div>
+    <div style="margin-top:12px"><button onclick="makeAds()">광고 완성본 만들기</button></div>
+    <p class="note">매물 광고는 개업공인중개사만 할 수 있어요. 완성본을 복사해 사장님 계정에서 직접 게시해 주세요.</p>
+    <div id="ads"></div>
+  </section>
+
+  <section>
+    <h2>최근 접수</h2>
+    <table><thead><tr><th>#</th><th>주소</th><th>손님</th><th>거래</th><th>상태</th></tr></thead><tbody id="list"></tbody></table>
+  </section>
+</main>
+<script>
+const CH = { naver:'네이버부동산', hanbang:'한방', nemo:'네모', zigbang:'직방', dabang:'다방', daangn:'당근', blog:'블로그', instagram:'인스타' };
+let juso = null, bld = null, propertyId = null, savedPnu = null;
+let token = localStorage.getItem('onestop_token') || '';
+const $ = (id) => document.getElementById(id);
+const show = (id) => $(id).classList.remove('hidden');
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+  if (r.status === 401 && !opts._retried) {
+    const t = prompt('관리 비밀번호를 넣어 주세요 (이 기기에 저장돼요)');
+    if (t) { token = t.trim(); localStorage.setItem('onestop_token', token); return api(path, { ...opts, _retried: true }); }
+  }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+async function search() {
+  try {
+    const list = await api('/api/address?q=' + encodeURIComponent($('q').value));
+    $('results').innerHTML = list.map((j, i) => `<li data-i="${i}"><b>${j.roadAddr}</b><br><span class="note">${j.jibunAddr}</span></li>`).join('') || '<li>결과가 없어요</li>';
+    $('results').querySelectorAll('li[data-i]').forEach((li) => li.onclick = () => { juso = list[li.dataset.i]; lookup(); });
+  } catch (e) { alertBox(e); }
+}
+async function lookup() {
+  show('s2');
+  $('picked').textContent = juso.roadAddr;
+  $('facts').innerHTML = '조회 중…'; $('bldWarn').textContent = '';
+  bld = null; $('excl_area').value = ''; $('parking_cnt').value = ''; $('floor').value = '';
+  try {
+    bld = await api('/api/building', { method: 'POST', body: JSON.stringify({ juso, dong_nm: $('dong').value, ho_nm: $('ho').value }) });
+    const b = bld.building;
+    const f = [['건물명', b.bld_nm], ['동', b.dong_nm], ['주용도', b.main_purps], ['구조', b.structure], ['연면적', b.tot_area && b.tot_area + '㎡'],
+      ['전용면적', b.excl_area && b.excl_area + '㎡'], ['층수', b.grnd_flr_cnt && `지상 ${b.grnd_flr_cnt} / 지하 ${b.ugrnd_flr_cnt || 0}`],
+      ['사용승인일', b.use_apr_day], ['주차', b.parking_cnt ? `${b.parking_cnt}대${b.parking_note ? ` (${b.parking_note})` : ''}` : ''], ['승강기', b.elevator_cnt + '대'], ['세대수', b.hhld_cnt]];
+    f.splice(6, 0, ['호실 용도', b.unit_purps]);
+    $('facts').innerHTML = f.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `<div><b>${k}</b>${v}</div>`).join('');
+    const w = [...(bld.warnings || [])];
+    if (!bld.titleCount) w.push('건축물대장에 등록된 건물이 없어요 (토지만 있거나 미등재 건물일 수 있어요)');
+    if (bld.unit && bld.unit.error) {
+      let m = '호 조회: ' + bld.unit.error;
+      if (bld.unit.candidates && bld.unit.candidates.length) m += ` (대장 표기 후보: ${bld.unit.candidates.join(', ')})`;
+      if (bld.unit.dongs) m += ` (${bld.unit.dongs.join(', ')}동)`;
+      w.push(m);
+    }
+    if (b.parking_cnt === null || b.parking_cnt === undefined) w.push('주차대수가 대장에 없어요. 직접 입력해 주세요');
+    if (!b.excl_area) w.push('전용면적을 직접 입력해 주세요 (건물 전체 연면적은 광고에 쓰지 않아요)');
+    $('bldWarn').innerHTML = w.map((x) => '• ' + x).join('<br>');
+    if (b.floor) $('floor').value = b.floor;
+    if (b.excl_area) $('excl_area').value = b.excl_area;
+    if (b.parking_cnt) $('parking_cnt').value = b.parking_cnt;
+  } catch (e) { bld = null; $('facts').innerHTML = ''; $('bldWarn').textContent = e.message; }
+}
+async function save() {
+  if (!bld) return alert('물건지 정보를 먼저 조회해 주세요');
+  if (bld.needDong) return alert('이 지번에는 건물이 여러 동 있어요. 동을 넣고 다시 조회해 주세요');
+  if (bld.asked.dong !== $('dong').value || bld.asked.ho !== $('ho').value) return alert('동·호가 바뀌었어요. 다시 조회해 주세요');
+  const b = bld.building, v = (id) => $(id).value;
+  const n = (id) => v(id) === '' ? undefined : Number(v(id));
+  const body = {
+    customer: { name: v('c_name'), phone: v('c_phone'), consent: $('consent').checked },
+    property: {
+      road_addr: juso.roadAddr, jibun_addr: juso.jibunAddr, pnu: bld.key.pnu, dong_nm: b.dong_nm || v('dong'), ho_nm: v('ho'),
+      bld_nm: b.bld_nm, main_purps: b.main_purps, unit_purps: b.unit_purps, structure: b.structure, tot_area: b.tot_area, excl_area: n('excl_area'),
+      grnd_flr_cnt: b.grnd_flr_cnt, ugrnd_flr_cnt: b.ugrnd_flr_cnt, use_apr_day: b.use_apr_day, parking_cnt: n('parking_cnt'), parking_note: n('parking_cnt') === b.parking_cnt ? b.parking_note : '',
+      elevator_cnt: b.elevator_cnt, hhld_cnt: b.hhld_cnt, deal_type: v('deal_type'), price: n('price'), monthly_rent: n('monthly_rent'),
+      maintenance_fee: n('maintenance_fee'), floor: v('floor'), direction: v('direction'), rooms: n('rooms'), baths: n('baths'),
+      move_in: v('move_in'), ad_desc: v('ad_desc'), memo: v('memo'),
+    },
+    raws: bld.raws,
+  };
+  try {
+    const sig = [body.property.pnu, body.property.dong_nm, body.property.ho_nm, String(body.customer.phone).replace(/\D/g, '')].join('|');
+    if (propertyId && savedPnu === sig) {
+      await api(`/api/properties/${propertyId}`, { method: 'PATCH', body: JSON.stringify(body.property) });
+      $('saved').textContent = `고쳐서 저장했어요 (매물 #${propertyId})`;
+    } else {
+      const r = await api('/api/inquiries', { method: 'POST', body: JSON.stringify(body) });
+      propertyId = r.property_id; savedPnu = sig;
+      $('saved').textContent = `저장했어요 (매물 #${propertyId})`;
+    }
+    show('s4'); refresh();
+  } catch (e) { alertBox(e); }
+}
+async function makeAds() {
+  const channels = [...document.querySelectorAll('#channels input:checked')].map((i) => i.value);
+  try {
+    const ads = await api(`/api/properties/${propertyId}/ads`, { method: 'POST', body: JSON.stringify({ channels }) });
+    $('ads').innerHTML = ads.map((a, i) => `<div class="ad"><b>${a.label}</b> ${a.check_ok ? '<span class="ok">표시사항 다 들어갔어요</span>' : `<span class="warn">빠진 표시사항: ${a.missing.join(', ')}</span>`}
+      <pre id="ad${i}">${a.body.replace(/</g, '&lt;')}</pre>${a.check_ok ? `<button class="ghost" onclick="navigator.clipboard.writeText($('ad${i}').innerText)">복사</button>` : '<span class="note">빠진 항목을 채우고 다시 만들면 복사할 수 있어요</span>'}</div>`).join('');
+  } catch (e) { alertBox(e); }
+}
+async function refresh() {
+  try {
+    const rows = await api('/api/inquiries');
+    $('list').innerHTML = rows.map((r) => `<tr><td>${r.id}</td><td>${r.road_addr || ''} ${r.dong_nm || ''} ${r.ho_nm || ''}</td><td>${r.name}</td><td>${r.deal_type || ''}</td><td>${r.status}</td></tr>`).join('');
+  } catch (e) { /* 첫 화면 */ }
+}
+function alertBox(e) { console.error(e); alert(e.message); }
+$('channels').innerHTML = Object.entries(CH).map(([k, v]) => `<label><input type="checkbox" value="${k}" style="width:auto" ${['naver', 'daangn', 'blog'].includes(k) ? 'checked' : ''}> ${v}</label>`).join('');
+$('q').addEventListener('keydown', (e) => e.key === 'Enter' && search());
+refresh();
+</script>
+</body>
+</html>

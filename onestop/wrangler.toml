@@ -1,0 +1,21 @@
+name = "greath-onestop"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "greath-onestop"
+database_id = "95ff39d6-efb9-44fb-ab01-35316d76799e"
+
+[vars]
+OFFICE_NAME = "길벗공인중개사사무소"
+OFFICE_REG_NO = "제11500-2017-00077호"
+OFFICE_CEO = "이세현"
+OFFICE_ADDR = "서울 강서구 마곡중앙로 59-17, 408호"
+OFFICE_TEL = "02-6225-3719"
+# 비밀값(.dev.vars 또는 wrangler secret): DATA_GO_KR_BLDG_KEY, JUSO_SEARCH_KEY, ADMIN_TOKEN
